@@ -4576,8 +4576,11 @@ async function testerPropositions() {
   globalThis.traiteesProps = [];
   await chargerProps(true);
   dire(btnProps.hidden !== true, 'le bouton des propositions est la meme quand rien n attend');
-  dire(/ico-prop/.test(btnProps.innerHTML) && !/\d/.test(btnProps.innerHTML),
+  dire(/ico-prop/.test(btnProps.innerHTML) && !/class="nb"/.test(btnProps.innerHTML),
        'il se tait : il reste a sa place, sans annoncer un compte a zero');
+  dire(/<svg/.test(btnProps.innerHTML) && /<path/.test(btnProps.innerHTML),
+       'et son icone est dessinee, pas un caractere emprunte a une police : « je ne le '
+       + 'trouve pas tres joli » visait un losange qui ne representait rien');
   dire(btnProps.classList.contains('calme'),
        'et il prend la mise en sourdine, pour ne pas reclamer l oeil pour rien');
 
@@ -4646,11 +4649,17 @@ async function testerPropositions() {
   dire(props.length === 0 && btnProps.hidden !== true && btnProps.classList.contains('calme'),
        'la derniere traitee, le bouton reste — il se tait, il ne part pas');
 
-  // 5 bis. Ce qui est tranche reste consultable. Ecarter est le geste le plus rapide des
-  //    trois, donc celui qu on rate ; sans cette liste le texte de la proposition n existe
-  //    plus nulle part et il faut retrouver la conversation d origine pour le relire.
+  // 5 bis. Ce qui est tranche reste consultable, mais REPLIE. « C est vraiment un truc
+  //    d archives, au cas ou j aurais clique sans faire expres — ce n est pas un cas
+  //    nominal. » Deplie d office, il poussait vers le bas ce qui attend vraiment.
+  dire(!/filet pour les conversations/.test(panneau.innerHTML),
+       'ce qui vient d etre tranche ne reste pas deplie : on vient ici pour ce qui attend');
+  dire(/tranchée/.test(panneau.innerHTML) && boutons('archives').length === 1,
+       'un bouton dit combien il y en a, et ouvre les archives au besoin');
+  await clic(boutons('archives')[0]);
   dire(/filet pour les conversations/.test(panneau.innerHTML),
-       'et le panneau garde sous un trait ce qui vient d etre tranche');
+       'ouvertes, elles rendent le texte de la proposition — sinon il n existe plus '
+       + 'nulle part et il faut retrouver la conversation d origine');
   dire(/remettre/.test(panneau.innerHTML),
        'avec de quoi le remettre en attente : trancher trop vite, ca se repare');
   globalThis.tranchees = [];
@@ -4728,6 +4737,37 @@ async function testerPropositions() {
   dire(/monte la version maintenant/.test(champ.value),
        'et la barre recoit la question CITEE : « oui » tout nu, trois jours apres, '
        + 'ne dirait a personne de quoi il parle');
+
+  // 8 bis. Le CONTEXTE. « Des fois je n arrive pas a comprendre de quoi ca parle » : une
+  //    tache nue est claire le jour ou on l ecrit et opaque trois semaines apres. Le
+  //    passage d ou elle vient voyage avec elle, replie — la liste se lit d un coup d oeil,
+  //    et le pourquoi est a un doigt.
+  globalThis.listeProps = [{ cle: 'ctx', projet: 'claude-talk',
+                             texte: 'Trancher le pont vers Santé.',
+                             contexte: 'Le pont vers Santé lit les pas du téléphone, mais '
+                               + 'rien ne les écrit encore côté maison.',
+                             quand: Date.now() / 1000 - 60 },
+                           { cle: 'nu', projet: 'claude-talk',
+                             texte: 'Colorer les propositions du flux.',
+                             quand: Date.now() / 1000 - 120 }];
+  globalThis.traiteesProps = [];
+  await chargerProps(true);
+  panneau.hidden = false;
+  dessinerProps();
+  dire(!/pont vers Santé lit les pas/.test(panneau.innerHTML),
+       'le contexte ne s affiche pas d office : quatre paragraphes deplies feraient un mur');
+  dire(boutons('contexte').length === 1,
+       'une ligne qui en a un le propose, une ligne qui n en a pas ne propose rien — un '
+       + 'bouton qui n ouvre rien use la confiance dans tous les autres');
+  const avantCtx = enVol.length, avantTranche = globalThis.tranchees.length;
+  await clic(boutons('contexte')[0]);
+  dire(/pont vers Santé lit les pas/.test(panneau.innerHTML),
+       'deplie, il rend le paragraphe d ou la ligne vient');
+  dire(enVol.length === avantCtx && globalThis.tranchees.length === avantTranche,
+       'et le deplier ne tranche rien ni n envoie rien : c est une lecture');
+  await clic(boutons('contexte')[0]);
+  dire(!/pont vers Santé lit les pas/.test(panneau.innerHTML),
+       'et il se replie du meme doigt');
 
   // 9. Une liste PAR conversation. « J ai ouvert deux conversations differentes et la
   //    liste etait la meme. » Le serveur filtre deja sur la session courante — encore

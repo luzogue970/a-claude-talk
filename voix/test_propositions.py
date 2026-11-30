@@ -327,6 +327,9 @@ def l_agent_note_et_solde_sans_jamais_tomber():
                  "la page l'apprend tout de suite : la pastille monte sans recharger")
             dire(a.enonces and "borner l'attente" in a.enonces[0][0],
                  "et sa reformulation en énoncé de tâche est demandée dans la foulée")
+            dire("C'est fait" in (propositions.ouvertes()[0].get("contexte") or ""),
+                 "avec le passage de la réponse d'où elle vient : c'est le seul endroit "
+                 "où le texte complet existe encore")
             dire(propositions.ouvertes()[0]["session"] == "la-courante",
                  "et elle est rattachée à CETTE conversation : « je vais sur home sweet "
                  "home, je n'ai que les points de home sweet home »")
@@ -521,6 +524,58 @@ def chaque_conversation_a_sa_liste():
             propositions.FICHIER = ancien
 
 
+def chaque_ligne_garde_le_passage_d_ou_elle_vient():
+    print("\n=== une ligne garde le passage d'où elle vient ===")
+    reponse = (
+        "C'est fait, 2717 vertes.\n\n"
+        "Le pont vers Santé lit déjà les pas du téléphone, mais rien ne les écrit côté "
+        "maison : la carte reste vide tant qu'un capteur ne pousse pas la valeur.\n\n"
+        "Ce qui reste : trancher le pont vers Santé.\n\n"
+        "Et sans rapport, l'écran Cartes garde trois rangées de filtres.")
+    ph = "Trancher le pont vers Santé."
+    autour = propositions.contexte_de(reponse, ph)
+    dire("rien ne les écrit côté maison" in autour,
+         "« des fois je n'arrive pas à comprendre de quoi ça parle » : le passage qui dit "
+         "POURQUOI voyage avec la ligne")
+    dire("écran Cartes" not in autour,
+         "et pas le paragraphe d'à côté : un contexte qui ramasse tout le message ne "
+         "renseigne pas mieux, il se lit moins")
+
+    # Le piege, et c'est celui qui aurait rate en silence : la phrase a ete DECAPEE de son
+    # cadre avant d'arriver ici. « Ce qui reste : trancher… » n'existe nulle part sous la
+    # forme « Trancher… », donc une recherche litterale ne trouverait rien.
+    dire(propositions.contexte_de(reponse, "Trancher le pont vers Santé") != "",
+         "la phrase est reconnue par ses MOTS, pas par ses caractères : sinon le décapage "
+         "ferait perdre le contexte des lignes qui en avaient le plus besoin")
+    dire(propositions.contexte_de(reponse, "Rouvrir Halo et regarder la bande.") == "",
+         "et une phrase qui ne vient pas de ce message n'en reçoit pas un au hasard")
+    dire(propositions.contexte_de("", ph) == ""
+         and propositions.contexte_de(reponse, "") == "",
+         "rien d'un côté, rien de l'autre : aucun des deux ne fait tomber la réponse")
+
+    long = "mot " * 500
+    borne = propositions.contexte_de("Début.\n\n" + ph + " " + long, ph)
+    dire(len(borne) <= propositions.CONTEXTE_MAX + 1,
+         f"et il est borné : un registre qui recopie la conversation ne se lit plus "
+         f"({len(borne)} caractères)")
+
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            [neuve] = propositions.enregistrer([ph], session="ici", reponse=reponse)
+            dire("rien ne les écrit" in (neuve.get("contexte") or ""),
+                 "l'enregistrement l'écrit avec la ligne : c'est le seul instant où la "
+                 "réponse complète existe encore ailleurs que dans le flux")
+            [sans] = propositions.enregistrer(["Colorer les propositions du flux."],
+                                              session="ici")
+            dire("contexte" not in sans,
+                 "sans réponse à relire, le champ n'est pas écrit du tout — une clé vide "
+                 "ferait afficher un bouton qui n'ouvre rien")
+        finally:
+            propositions.FICHIER = ancien
+
+
 def ce_qui_est_retenu_se_rattache_a_la_conversation_reprise():
     print("\n=== et ce rattachement survit aux reprises ===")
     import agent as A
@@ -629,6 +684,13 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
 
         _garder_question = A.Voix._garder_question
         enonces = []
+        # La reponse qui PORTAIT la question. Posee par le tour de parole, bien avant que
+        # le message suivant arrive — c'est tout l'interet : la question nue (« laquelle
+        # des deux ? ») est illisible sans les deux options qui la precedaient.
+        _ecrit_de_la_question = ("Deux chemins, et ils ne coûtent pas pareil : borner "
+                                 "l'attente de la liaison, ou rouvrir le micro au retour "
+                                 "sur la page.\n\nTu veux que je monte la version "
+                                 "maintenant ?")
 
         def _enoncer_plus_tard(self, neuves):
             self.enonces.append([p["texte"] for p in neuves])
@@ -655,6 +717,9 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
             dire(len(ouvertes) == 1 and ouvertes[0]["texte"] == q,
                  "une question enterrée par le message suivant est retenue, mot pour mot")
             dire(ouvertes[0].get("genre") == "question", "et elle se dit question")
+            dire("Deux chemins" in (ouvertes[0].get("contexte") or ""),
+                 "avec le passage qui la portait : « le premier » répondu trois semaines "
+                 "plus tard ne dit plus de quoi il parle sans les deux options")
             dire(any(g == "propositions" for g, _ in a.vus),
                  "la page l'apprend tout de suite, sans recharger")
             dire(all("genre" not in d for g, d in a.vus if g == "propositions"),
@@ -691,6 +756,7 @@ def l_amorce_relit_l_historique_une_seule_fois():
         try:
             (dossier / "2026-11-20_0900_palier.md").write_text(
                 "# Conversation — palier\n"
+                "- **session** `acf34942`\n"
                 "## 09:00 — toi\n"
                 "Il faudrait qu'on scinde les cartes à cinq réponses, tu peux voir ?\n"
                 "## 09:02 — claude\n"
@@ -713,6 +779,9 @@ def l_amorce_relit_l_historique_une_seule_fois():
                  "c'est bien ce que Claude a proposé, pas ce que j'ai demandé moi-même")
             dire(propositions.ouvertes()[0]["projet"] == "palier",
                  "et elle sait de quel projet elle vient : le nom du fichier le dit")
+            dire(propositions.ouvertes()[0]["session"] == "acf34942",
+                 "et à quelle conversation : l'en-tête du transcrit porte la session, et "
+                 "sans elle l'amorce écrirait des lignes que le panneau ne montre nulle part")
             dire(abs(propositions.ouvertes()[0]["quand"]
                      - (dossier / "2026-11-20_0900_palier.md").stat().st_mtime) < 2,
                  "datée du jour où elle a été faite, pas du jour où on l'a relue")
@@ -771,6 +840,7 @@ async def principal():
     une_ligne_se_reecrit_sans_changer_d_identite()
     la_reecriture_ne_reattribue_jamais_une_ligne_a_une_autre()
     chaque_conversation_a_sa_liste()
+    chaque_ligne_garde_le_passage_d_ou_elle_vient()
     ce_qui_est_retenu_se_rattache_a_la_conversation_reprise()
     une_question_sans_reponse_se_reconnait()
     une_question_gardee_porte_son_genre()

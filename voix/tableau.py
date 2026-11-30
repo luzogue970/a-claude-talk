@@ -1574,10 +1574,23 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
    attend une reponse de moi porte deja cette teinte dans la liste des conversations. */
 #props{border:1px solid #d8a65755;border-radius:999px;padding:2px 10px;background:#d8a6571a;
   color:var(--attend);font-weight:650;cursor:pointer;display:inline-flex;align-items:center;
-  gap:5px;font-size:11.5px;line-height:1.6}
+  gap:5px;font-size:11.5px;line-height:1.6;
+  /* Rien en attente, le bouton ne porte qu'une icone de 13 px : sans plancher il se
+     tassait a 19 px de haut, sous la cible mesuree par test_rendu. Le texte le tenait
+     debout avant qu'on remplace le caractere par un dessin. */
+  min-height:22px;box-sizing:border-box}
 #props:hover{border-color:var(--attend);background:#d8a65728}
 #props[hidden]{display:none}
 #props .nb{font-variant-numeric:tabular-nums;margin-left:5px}
+/* L'icone. Premiere version : un losange « ◇ », verdict a l'usage le 30 novembre 2026 —
+   « je ne le trouve pas tres joli ». Il avait raison, et la raison tient en un mot : un
+   losange ne represente rien. Il fallait deviner, et une fois devine il ne rappelait rien.
+   Ce qui est dans ce panneau est une LISTE de choses a traiter, dont certaines se cochent :
+   le dessin le dit maintenant, a la taille ou on le voit. En trait, pas en plein — le
+   bouton est deja cercle et colore, une icone pleine ferait une seconde tache. */
+#props .ico-prop{width:13px;height:13px;display:block;flex:0 0 auto}
+#props .ico-prop path{stroke:currentColor;fill:none;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
 /* Rien en attente : le bouton RESTE, mais il se tait. Il reprend la grammaire grise de
    #deploie plutot que de disparaitre — un bouton qui n'est pas au meme endroit d'une fois
    sur l'autre ne devient jamais un reflexe, et la question « qu'est-ce que j'ai laisse en
@@ -1599,11 +1612,30 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #choix-prop .quoi{color:var(--texte);line-height:1.5;white-space:pre-wrap}
 #choix-prop .p.q{border-left-color:#7aa2d8aa}
 #choix-prop .marq{color:#8ab4e8;font-weight:700;margin-right:6px}
-#choix-prop .meta{color:#5a636e;margin-top:4px}
+#choix-prop .meta{color:#5a636e;margin-top:4px;display:flex;gap:8px;align-items:center;
+  flex-wrap:wrap}
+/* Le passage d'ou la ligne vient. Replie par defaut : la liste se lit d'un coup d'oeil, et
+   quatre paragraphes deplies d'office en feraient un mur. Mais il est LA, a un doigt — « des
+   fois je n'arrive pas a comprendre de quoi ca parle », et il n'y avait alors nulle part ou
+   aller le chercher que la conversation d'origine. */
+#choix-prop .ctxb{background:none;border:0;padding:2px 4px;margin:0;cursor:pointer;
+  color:#7f8a96;font-size:11px;font-family:inherit;text-decoration:underline;
+  text-decoration-color:#7f8a9655;text-underline-offset:3px}
+#choix-prop .ctxb:hover{color:var(--texte)}
+#choix-prop .ctx{margin-top:6px;padding:7px 9px;border-radius:6px;background:#00000033;
+  border:1px solid #ffffff0f;color:var(--faible);line-height:1.55;white-space:pre-wrap;
+  font-size:11px;max-height:220px;overflow-y:auto}
 /* Ce qui est deja tranche. Visible, mais clairement en-dessous : on vient ici pour ce qui
    attend, et on descend seulement quand on cherche « le truc que j'ai ecarte trop vite ».
    Ecarter est le geste le plus rapide des trois, donc celui qu'on rate. */
 #choix-prop .deja{margin-top:10px;padding-top:8px;border-top:1px solid var(--bord)}
+/* Replie derriere un bouton. « C'est vraiment un truc d'archives, au cas ou j'aurais
+   clique sans faire expres — ce n'est pas un cas nominal. » Deplie d'office, il poussait
+   vers le bas ce qui attend vraiment, et c'est ca qu'on vient voir. */
+#choix-prop .arch{margin-top:9px;padding-top:8px;border-top:1px solid var(--bord)}
+#choix-prop .arch > button{background:none;border:0;padding:4px 2px;cursor:pointer;
+  color:#5a636e;font-size:11px;font-family:inherit}
+#choix-prop .arch > button:hover{color:var(--texte)}
 #choix-prop .titre-deja{color:#5a636e;font-size:10.5px;letter-spacing:.06em;margin-bottom:5px}
 #choix-prop .p.fini{border-left-color:#3a434e;opacity:.78}
 #choix-prop .p.fini:hover{opacity:1}
@@ -6126,7 +6158,19 @@ let props = [];
 // et se regrette la minute d'apres : sans cette liste, le texte de la proposition n'existe
 // plus nulle part et il faut retrouver la conversation d'origine pour le relire.
 let propsFaites = [];
+// Deplie a la demande, ligne par ligne, et garde ici plutot que dans le DOM : le panneau
+// se redessine entier a chaque tranche, et un etat pose sur un noeud disparaitrait avec lui.
+let ctxOuverts = new Set();
+// Les lignes deja tranchees sont repliees par defaut — voir #choix-prop .arch.
+let archivesVues = false;
 const btnProps = document.getElementById("props");
+
+// Une liste dont une partie se coche. Trois traits et une coche, en 16x16 : a 13 px a
+// l'ecran, c'est tout ce qui reste lisible. Le viewBox est garde carre pour que le trait
+// ne se deforme pas quand la rangee change de hauteur.
+const ICO_PROP = '<svg class="ico-prop" viewBox="0 0 16 16" aria-hidden="true">'
+  + '<path d="M2 4h6M2 8h6M2 12h4"/>'
+  + '<path d="M10 11.4l1.9 2L15 9.6"/></svg>';
 
 function majPastilleProps() {
   if (!btnProps) return;
@@ -6137,8 +6181,7 @@ function majPastilleProps() {
   // l ecrire au large coutait cent pixels dans une rangee qui n en a pas — assez pour
   // pousser l en-tete a un troisieme rang, et chaque rang est vole au flux.
   // Ce que le mot disait, le title le dit, et le panneau le redit en l ouvrant.
-  btnProps.innerHTML = '<span class="ico-prop">◇</span>'
-    + (n ? '<span class="nb">' + n + "</span>" : "");
+  btnProps.innerHTML = ICO_PROP + (n ? '<span class="nb">' + n + "</span>" : "");
   btnProps.title = n
     ? n + " chose(s) en attente dans cette conversation — propositions jamais tranchées "
       + "et questions restées sans réponse. Appuie pour les traiter"
@@ -6197,9 +6240,23 @@ function dessinerProps() {
     // propre question a celui qui l'a posee. Les deux gestes sont y répondre, ou dire
     // qu'elle n'appelle plus de réponse.
     const q = p.genre === "question";
+    // Le passage d'ou la ligne vient, replie. Ce qui manquait : une tache nue est claire
+    // le jour ou on l'ecrit et opaque trois semaines apres, et la conversation d'origine
+    // etait alors le seul endroit ou aller chercher POURQUOI.
+    const ouvert = ctxOuverts.has(p.cle);
     html += '<div class="p' + (q ? " q" : "") + '" data-cle="' + ech(p.cle) + '">'
       + '<div class="quoi">' + (q ? '<span class="marq">?</span>' : "") + ech(p.texte) + "</div>"
-      + (ou ? '<div class="meta">' + ech(ou) + "</div>" : "")
+      + (ou || p.contexte
+         ? '<div class="meta">' + (ou ? "<span>" + ech(ou) + "</span>" : "")
+           + (p.contexte
+              ? '<button type="button" class="ctxb" data-a="contexte" data-cle="'
+                + ech(p.cle) + '" title="'
+                + (ouvert ? "replier" : "le passage de la réponse d\'où elle vient")
+                + '">' + (ouvert ? "⌃ masquer" : "⌄ contexte") + "</button>"
+              : "")
+           + "</div>"
+         : "")
+      + (ouvert && p.contexte ? '<div class="ctx">' + ech(p.contexte) + "</div>" : "")
       + '<div class="actes">'
       // La cle est portee par CHAQUE bouton, pas seulement par la carte : remonter au
       // parent suppose un arbre, et le talon des tests n'en a pas — mais surtout, un
@@ -6225,6 +6282,12 @@ function dessinerProps() {
   // Ce qui a deja ete tranche, sous un trait. Le bouton etant desormais toujours la, un
   // panneau qui n'ouvre QUE « rien en attente » serait un bouton qu'on cesse d'appuyer.
   if (propsFaites.length) {
+    html += '<div class="arch"><button type="button" data-a="archives" data-cle="" title="'
+      + 'ce qui a déjà été tranché — pour revenir sur une ligne écartée trop vite">'
+      + (archivesVues ? "⌃ masquer les " : "⌄ voir les ") + propsFaites.length
+      + " déjà tranchée" + (propsFaites.length > 1 ? "s" : "") + "</button></div>";
+  }
+  if (propsFaites.length && archivesVues) {
     html += '<div class="deja"><div class="titre-deja">déjà tranché</div>';
     for (const p of propsFaites) {
       const faite = p.etat === "faite";
@@ -6262,9 +6325,21 @@ function brancherProps(b) {
     bouton.onclick = async ev => {
       ev.stopPropagation();
       const cle = bouton.getAttribute("data-cle");
+      if (bouton.getAttribute("data-a") === "archives") {
+        archivesVues = !archivesVues;
+        dessinerProps();
+        return;
+      }
       const p = props.find(x => x.cle === cle) || propsFaites.find(x => x.cle === cle);
       if (!p) return;
       const acte = bouton.getAttribute("data-a");
+      if (acte === "contexte") {
+        // Rien ne part au serveur : le passage voyage deja avec la ligne. Deplier ne doit
+        // coûter aucun aller-retour, sinon on hesite a le faire.
+        if (ctxOuverts.has(cle)) ctxOuverts.delete(cle); else ctxOuverts.add(cle);
+        dessinerProps();
+        return;
+      }
       if (acte === "rouvrir") {
         // Le panneau RESTE ouvert : on vient de remonter une ligne de quelques centimetres,
         // fermer par-dessus ferait croire qu'on a tranché une deuxieme fois.

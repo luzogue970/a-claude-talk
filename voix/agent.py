@@ -143,6 +143,9 @@ class Voix(Agent):
         self._attente: dict | None = None
         self._debut_tour: float | None = None
         self._dernier_debrief: str | None = None
+        # Le texte de la reponse qui a pose la question en attente, garde pour le cas ou
+        # elle finirait dans la liste des choses a traiter.
+        self._ecrit_de_la_question: str | None = None
         # Les tours mis de cote parce qu'ils n'annoncaient qu'une attente. Ils seront dits
         # avec celui qui conclut, en une seule fois. Voir _en_attente_de_fond.
         self._tours_en_attente: list = []
@@ -991,6 +994,9 @@ class Voix(Agent):
         ecrit = (getattr(journal_, "textes", None) or [""])[-1]
         demande = question_en_plan.attend_une_reponse(ecrit, self._dernier_debrief)
         self._attend_reponse = demande
+        # Garde avec elle le texte qui la portait : si le message suivant n'y repond pas,
+        # la question part dans la liste, et elle y part avec ce qui l'entourait.
+        self._ecrit_de_la_question = ecrit if demande else None
         # Ce que cette réponse PROPOSE, et qui vivra plus longtemps qu'elle. Une question
         # posée bloque la conversation, donc on finit par la voir ; une proposition, non —
         # elle est écrite une fois, dans le message qu'on n'écoute plus parce que la tâche
@@ -1047,11 +1053,15 @@ class Voix(Agent):
         parce que son fichier JSON était illisible.
         """
         try:
+            texte = ecrit or self._dernier_debrief or ""
             neuves = propositions.enregistrer(
-                propositions.extraire(ecrit or self._dernier_debrief or ""),
+                propositions.extraire(texte),
                 projet=getattr(self.conv, "projet", "") or "",
                 session=self._session_des_propositions(),
-                conversation=getattr(getattr(self.conv, "fichier", None), "name", "") or "")
+                conversation=getattr(getattr(self.conv, "fichier", None), "name", "") or "",
+                # La reponse entiere, pour que chaque ligne garde le paragraphe d'ou elle
+                # vient. C'est ici ou nulle part : apres, elle n'existe plus que dans le flux.
+                reponse=texte)
         except Exception:
             log.debug("propositions : extraction impossible", exc_info=True)
             return
@@ -1117,7 +1127,11 @@ class Voix(Agent):
                 [question], genre="question",
                 projet=getattr(self.conv, "projet", "") or "",
                 session=self._session_des_propositions(),
-                conversation=getattr(getattr(self.conv, "fichier", None), "name", "") or "")
+                conversation=getattr(getattr(self.conv, "fichier", None), "name", "") or "",
+                # La reponse qui PORTAIT la question — pas celle en cours, qui n'existe pas
+                # encore. Une question nue (« Le premier ou le second ? ») est illisible
+                # trois semaines apres sans les deux options qui la precedaient.
+                reponse=getattr(self, "_ecrit_de_la_question", "") or "")
         except Exception:
             log.debug("propositions : question non gardee", exc_info=True)
             return

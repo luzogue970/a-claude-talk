@@ -234,6 +234,58 @@ def extraire(texte: str) -> list[str]:
     return trouvees
 
 
+# Ce qu'on garde du message autour. Mesure du 30 novembre 2026, dite telle quelle :
+# « des fois je n'arrive pas a comprendre de quoi ca parle ». Une tache nue — « Trancher le
+# pont vers Sante » — est parfaitement claire le jour ou on l'ecrit et parfaitement opaque
+# trois semaines apres : elle a perdu le paragraphe qui disait POURQUOI.
+#
+# Ce plafond-la est un compromis tenu : assez pour le paragraphe entier d'ou la phrase
+# vient et celui qui l'annonce, trop peu pour faire du registre une copie de la
+# conversation. Au-dela, le fichier grossit sans fin et le panneau devient illisible sur un
+# telephone — on remplacerait une ligne qu'on ne comprend pas par un pave qu'on ne lit pas.
+CONTEXTE_MAX = 900
+# En dessous, le paragraphe trouve ne dit rien a lui seul (« Et ensuite : ») : on remonte
+# d'un cran pour attraper celui qui l'annonce.
+CONTEXTE_MINI = 220
+# Ce qu'il faut de mots communs pour tenir un paragraphe pour celui d'ou vient la phrase.
+# La phrase a ete DECAPEE de son cadre avant d'arriver ici, donc on ne peut pas la
+# retrouver telle quelle : on la reconnait a ses mots, pas a ses caracteres.
+SEUIL_CONTEXTE = 0.45
+
+
+def contexte_de(texte: str, phrase: str, plafond: int = CONTEXTE_MAX) -> str:
+    """Le passage de la reponse d'ou cette phrase vient, ou "" si on ne le retrouve pas.
+
+    On ne cherche PAS la phrase telle quelle : `sans_cadre` l'a reecrite avant
+    l'enregistrement, et une recherche litterale echouerait precisement sur les lignes qui
+    en avaient le plus besoin. On cherche le paragraphe qui partage le plus de mots avec
+    elle — insensible au decapage, a la ponctuation et aux majuscules.
+    """
+    if not texte or not phrase:
+        return ""
+    siens = _mots(phrase)
+    if not siens:
+        return ""
+    blocs = [b.strip() for b in re.split(r"\n\s*\n", _nettoyer(texte)) if b.strip()]
+    if not blocs:
+        return ""
+    scores = [len(siens & _mots(b)) / len(siens) for b in blocs]
+    i = max(range(len(blocs)), key=lambda k: scores[k])
+    if scores[i] < SEUIL_CONTEXTE:
+        return ""
+    morceau = blocs[i]
+    # Le paragraphe qui ANNONCE la liste. « Ce qui reste : » suivi de trois tirets met la
+    # raison dans le bloc d'avant — meme forme que `question_en_plan._queue`, et meme
+    # raison : ne regarder que le bloc trouve ratait la moitie des cas.
+    if len(morceau) < CONTEXTE_MINI and i > 0:
+        avant = blocs[i - 1]
+        if len(avant) + len(morceau) + 2 <= plafond:
+            morceau = avant + "\n\n" + morceau
+    if len(morceau) > plafond:
+        morceau = morceau[:plafond].rsplit(" ", 1)[0] + "…"
+    return morceau.strip()
+
+
 # --- le registre ---------------------------------------------------------------------
 def _lire() -> list[dict]:
     try:
@@ -253,7 +305,7 @@ def _ecrire(tout: list[dict]) -> None:
 
 def enregistrer(textes: list[str], projet: str = "", session: str = "",
                 conversation: str = "", quand: float | None = None,
-                genre: str = "") -> list[dict]:
+                genre: str = "", reponse: str = "") -> list[dict]:
     """Ajouter ce qui est neuf, et rendre ce qui vient d'etre ajoute.
 
     Une proposition deja connue n'est PAS re-ouverte : l'ecarter puis la voir revenir au
@@ -273,6 +325,12 @@ def enregistrer(textes: list[str], projet: str = "", session: str = "",
         neuve = {"cle": cle, "texte": texte, "projet": projet, "session": session,
                  "conversation": conversation, "quand": quand or time.time(),
                  "etat": "ouverte"}
+        # Le passage d'ou la phrase vient. Ecrit MAINTENANT ou jamais : c'est le seul
+        # instant ou la reponse complete existe encore ailleurs que dans le flux, et une
+        # ligne qu'on relit trois semaines apres n'a plus rien autour d'elle.
+        autour = contexte_de(reponse, texte) if reponse else ""
+        if autour and autour != texte:
+            neuve["contexte"] = autour
         # Le genre n'est ecrit que s'il y en a un : les enregistrements d'avant la 0.43.0
         # n'en ont pas, et une proposition reste le cas par defaut. Un champ absent se lit
         # donc comme « proposition » des deux cotes, sans migration du fichier.
@@ -504,15 +562,22 @@ def amorcer(jours: int = JOURS_AMORCE, plafond: int = PLAFOND_AMORCE) -> int:
         # Le nom porte la date et le projet : 2026-11-22_1219_claude-talk.md
         projet = f.stem.split("_", 2)[-1]
         quand = f.stat().st_mtime
+        # La conversation. L'entete du transcrit la porte, et sans elle l'amorce ecrirait
+        # des lignes rattachees a rien — donc invisibles partout, puisque le panneau ne
+        # montre que la conversation courante. C'est le meme identifiant que celui que
+        # l'agent pose en direct : une session reprise le garde d'une relance a l'autre.
+        m = re.search(r"\*\*session\*\* `([^`]+)`", texte)
+        session = m.group(1) if m else ""
         for bloc in _blocs_de_claude(texte):
             for t in extraire(bloc):
-                trouvees.append((t, projet, f.name, quand))
+                trouvees.append((t, projet, f.name, quand, session, bloc))
     # Les plus RÉCENTES : une proposition de la semaine derniere a de bonnes chances d'avoir
     # ete faite depuis, et c'est le dernier bilan qu'on n'a pas lu qui compte.
     trouvees = trouvees[-plafond:]
     n = 0
-    for t, projet, fichier, quand in trouvees:
-        n += len(enregistrer([t], projet=projet, conversation=fichier, quand=quand))
+    for t, projet, fichier, quand, session, bloc in trouvees:
+        n += len(enregistrer([t], projet=projet, conversation=fichier, quand=quand,
+                             session=session, reponse=bloc))
     # Le fichier doit exister meme vide, sinon l'amorce recommence a chaque demarrage.
     if not FICHIER.exists():
         _ecrire([])
