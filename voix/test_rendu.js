@@ -445,6 +445,45 @@ setTimeout(async () => {
       opacite: cs ? Number(cs.opacity) : 0,
       sousLentete: rp ? Math.round(hd.getBoundingClientRect().bottom - rp.bottom) : -999,
     };
+    // --- et le panneau que la pastille ouvre, dans son cas le plus long --------------
+    // Il ne s ouvre qu au doigt : mesure sur une page au repos, il serait vide et
+    // l assertion ne protegerait rien. On le remplit de l etat qui a le plus a dire —
+    // du code ecrit depuis, donc une ligne de plus et le bouton de mise a jour.
+    const pv = document.getElementById("choix-deploie");
+    // Enveloppe : une exception ici ne produisait AUCUN releve, et le test ne disait que
+    // « la sonde n a rien releve, le script de la page a casse au chargement » — faux, et
+    // il envoie chercher le bug dans la page au lieu du banc. Mesure du 1er decembre
+    // 2026 : « lignesDe is not defined » a coute deux passages de Chrome a trouver.
+    try {
+    if (pv && typeof majDeploiement === "function") {
+      majDeploiement({ version: "1.45.2", version_disque: "1.46.0", commit: "abc12345",
+                       depuis: Date.now() / 1000 - 9000, retard: 4, a_jour: false });
+      pv.hidden = false;
+      if (typeof dessinerDeploiement === "function") dessinerDeploiement();
+      await poser();
+      const rv = pv.getBoundingClientRect();
+      const maj = [...pv.children].filter(c => c.className === "maj")[0] || null;
+      // selectNodeContents ne RETOURNE rien : c est le Range qu on interroge ensuite.
+      let majL = 0;
+      if (maj) { const rg = document.createRange(); rg.selectNodeContents(maj);
+                 majL = rg.getClientRects().length; }
+      const rm = maj ? maj.getBoundingClientRect() : null;
+      releve.replie.panVersion = {
+        w: Math.round(rv.width), h: Math.round(rv.height),
+        px: parseFloat(getComputedStyle(pv).fontSize),
+        deborde: Math.max(0, Math.ceil(rv.right) - document.body.clientWidth)
+               + Math.max(0, -Math.floor(rv.left)),
+        majH: rm ? Math.round(rm.height) : 0,
+        majPx: maj ? parseFloat(getComputedStyle(maj).fontSize) : 0,
+        majLignes: majL,
+        texte: (pv.textContent || "").replace(/\s+/g, " ").trim(),
+      };
+      pv.hidden = true;
+      majDeploiement({ version: "1.45.2", version_disque: "1.45.2", commit: "abc12345",
+                       depuis: Date.now() / 1000 - 5400, retard: 0, a_jour: true });
+      await poser();
+    }
+    } catch (e) { releve.replie.panVersion = { err: String(e && e.message || e) }; }
     hd.classList.remove("compact");
     await poser();
   }
@@ -1069,6 +1108,22 @@ for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) 
        `${ou} : et elle reste dans l en-tête (${d.sousLentete} px sous lui)`);
   dire(d.dansLecran,
        `${ou} : sans sortir par la droite (${d.bordD} px de marge)`);
+}
+for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) {
+  const v = x && x.panVersion;
+  if (!v || v.err) { dire(false, `${ou} : panneau de la version non mesuré (${v && v.err})`); continue; }
+  dire(v.deborde === 0, `${ou} : le panneau de la version ne déborde pas (${v.deborde} px)`);
+  dire(/mettre à jour/.test(v.texte),
+       `${ou} : et il propose de prendre le code écrit depuis`);
+  dire(!/abc12345/.test(v.texte), `${ou} : sans le hash du commit, qui ne se compare pas`);
+}
+if (rt.replie && rt.replie.panVersion) {
+  const v = rt.replie.panVersion;
+  dire(v.px >= 13, `sur téléphone le panneau de la version se lit (${v.px} px)`);
+  dire(v.w >= 240, `et il prend une vraie largeur (${v.w} px)`);
+  dire(v.majH >= 40, `« mettre à jour » se presse au doigt (${v.majH} px de haut)`);
+  dire(v.majPx >= 13 && v.majLignes === 1,
+       `et son libellé se lit sur une ligne (${v.majPx} px, ${v.majLignes})`);
 }
 if (rt.replie && rt.replie.deploie) {
   const d = rt.replie.deploie;

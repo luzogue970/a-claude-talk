@@ -1397,26 +1397,19 @@ header{position:sticky;top:0;z-index:5;background:#0e1116ee;backdrop-filter:blur
    disponible. Deux choses qu'on lit a des moments differents ne se mettent pas cote a cote. */
 #coin-version{flex:0 0 auto;margin-left:auto}
 #choix-deploie{left:auto;right:0}
-/* Le bouton de mise a jour. Il n'est pas une annonce : il ne se montre pas, ne clignote
-   pas et ne s'efface pas tout seul. Il est LA tant que le code ecrit n'est pas celui qui
-   tourne, et il disparait quand il n'a plus rien a faire. Rien a surveiller, rien a
-   rattraper : on appuie quand on veut. */
-#maj-vite{border:1px solid var(--outil);border-radius:999px;padding:2px 10px;font-size:11.5px;
-  background:#e3b34118;color:#e3b341;cursor:pointer;white-space:nowrap;font-weight:600;
-  display:inline-flex;gap:5px;align-items:center}
-#maj-vite:hover{background:#e3b34130}
-#maj-vite[hidden]{display:none}
-#maj-vite[disabled]{opacity:.55;cursor:default}
+/* Une largeur DONNEE, pas concedee par le contenu : `width:max-content` rendait un
+   panneau different a chaque ouverture — large quand il n'y avait rien a dire, etrangle
+   des que le numero de version s'allongeait. */
 #choix-deploie{position:absolute;top:calc(100% + 8px);right:0;z-index:30;
-  width:max-content;max-width:min(320px, calc(100vw - 32px));
+  width:min(300px, calc(100vw - 24px));box-sizing:border-box;
   background:var(--carte);border:1px solid var(--bord);border-radius:10px;padding:11px 13px;
   box-shadow:0 12px 32px #00000080;font-size:11.5px;color:var(--faible);line-height:1.5}
 #choix-deploie[hidden]{display:none}
 #choix-deploie b{color:var(--texte)}
-#choix-deploie .maj{margin-top:9px;width:100%;padding:6px 10px;border-radius:7px;
-  border:1px solid var(--bord);background:#1f242c;color:var(--texte);
-  font-size:12px;cursor:pointer}
-#choix-deploie .maj:hover{border-color:var(--accent);color:var(--accent)}
+#choix-deploie .maj{margin-top:10px;width:100%;padding:8px 10px;border-radius:7px;
+  border:1px solid var(--outil);background:#e3b34118;color:#e3b341;font-weight:600;
+  font-size:13px;min-height:40px;cursor:pointer}
+#choix-deploie .maj:hover{background:#e3b34130}
 #choix-deploie .maj[disabled]{opacity:.5;cursor:default}
 
 /* Le bouton des conversations n'avait AUCUN style propre : il héritait du bouton générique et
@@ -2627,7 +2620,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      s'arretait a 130 px du bord : sur telephone #etat porte « order: 1 » et passait
      donc derriere elle, et une marge automatique ne rattrape pas un ordre. Mesure du
      30 novembre 2026 : bord droit a 130 px avant, 16 px apres. */
-  #coin-version, #maj-vite { order: 1; }
+  #coin-version { order: 1; }
   /* Alignes a DROITE, et seulement sur petit ecran : c'est le cote ou se trouve le pouce
      d'une main qui tient le telephone, et le haut de l'ecran est deja la zone la plus
      penible a atteindre — autant ne pas y ajouter la traversee complete de la largeur.
@@ -2645,7 +2638,9 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      pas avec elles : c'est un reperage, pas une commande. Elle garde donc sa cible de
      40 px et son corps de 11,5 — « en petit, en haut a droite ». */
   #deploie { min-height: 40px; font-size: 11.5px; padding: 4px 10px; }
-  #choix-deploie { left: auto; right: 0; }
+  #choix-deploie { left: auto; right: 0; font-size: 13px; line-height: 1.55;
+    padding: 12px 13px; }
+  #choix-deploie .maj { min-height: 44px; font-size: 13.5px; }
   /* Le panneau se lit sur un telephone, donc il prend la largeur et le texte grandit.
      11,5 px tenaient sur un ecran de bureau a 60 cm ; dans la main, la phrase qui propose
      etait « etouffee » — c'est le mot — et le passage d'ou elle vient encore plus petit
@@ -2785,7 +2780,6 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      sur la derniere version ». La hauteur se prend ailleurs. */
   #deploie .num { display: inline; }
   /* Le libelle se raccourcit, le bouton reste : c'est lui qui compte. */
-  #maj-vite { padding: 2px 8px; font-size: 11px; }
   #deploie { padding: 2px 7px; gap: 4px; }
 
   /* Recalibre : la rangee porte un rond de plus depuis que cet appareil peut lire et
@@ -2851,7 +2845,6 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     <button type="button" id="deploie" title="version en service"></button>
     <div id="choix-deploie" hidden></div>
   </span>
-  <button type="button" id="maj-vite" hidden></button>
   </div>
   <span id="alerte-entete" class="alerte" style="display:none"></span>
   <!-- Apparait UNIQUEMENT quand le serveur sert une page plus recente que celle-ci. Le reste
@@ -8488,11 +8481,11 @@ const ETATS = { listening: "écoute", thinking: "réfléchit", speaking: "parle"
 // que « ca ne marche toujours pas ». La pastille repond a ca, et le bouton y remedie.
 let deploie = null;
 
-// Lance la relance sur le code ecrit, depuis n'importe quel bouton qui la propose.
-function lancerRelance(bouton, texte) {
-  // La conversation est reprise a l'identique de l'autre cote : ce qui est perdu, c'est
-  // l'attente, pas le fil. On le dit avant plutot que de laisser l'ecran se vider.
-  if (bouton) { bouton.disabled = true; bouton.textContent = texte || "relance en cours…"; }
+// Prendre le code ecrit depuis. La conversation est reprise a l'identique de l'autre cote :
+// ce qui est perdu, c'est l'attente, pas le fil. On le dit avant plutot que de laisser
+// l'ecran se vider.
+function lancerMiseAJour(bouton) {
+  if (bouton) { bouton.disabled = true; bouton.textContent = "mise à jour en cours…"; }
   envoyerCmd({ cmd: "redeployer" });
 }
 
@@ -8522,21 +8515,9 @@ function dateDeploiement(d) {
 function majDeploiement(d) {
   if (!d) return;
   deploie = d;
-  // Une cle par etat du disque : elle bouge a chaque commit ecrit, donc chaque nouveauté
-  // s'annonce, et une page ouverte sur du retard connu ne se remet pas a sonner toutes les
-  // trente secondes.
-  const m = document.getElementById("maj-vite");
-  if (m) {
-    // Aucune condition de plus : pas « si le tour est fini », pas « si on ne l'a pas deja
-    // vu ». Du retard, donc un bouton. Il reste jusqu'a ce qu'on l'utilise, ou jusqu'a ce
-    // que la version en service rattrape celle du disque.
-    m.hidden = !!d.a_jour;
-    if (!d.a_jour && !m.disabled) {
-      m.textContent = "⟳ mettre à jour";
-      m.title = "relancer cette conversation sur la v" + d.version_disque
-        + " — le fil est repris, seule l'attente est perdue";
-    }
-  }
+  // Un seul endroit pour dire « il y a du retard », et c'est la pastille : elle passe en
+  // orange et compte les commits. Un second bouton a cote d'elle disait la meme chose une
+  // deuxieme fois, en gris, dans une rangee ou chaque pixel se dispute.
   const b = document.getElementById("deploie");
   if (!b) return;
   const retard = d.retard || 0;
@@ -8566,10 +8547,13 @@ function dessinerDeploiement() {
   // Le meme calcul que la pastille, et pas un second : deux horodatages derives
   // separement finissent par ne plus dire la meme heure.
   const { age, heure } = dateDeploiement(d);
-  const lignes = [
-    "<div>en service : <b>v" + d.version + "</b> · " + d.commit + "</div>",
-    "<div>déployée " + age + " — " + heure + "</div>",
-  ];
+  // Le panneau repond a UNE question : « est-ce que je tiens le dernier code, et sinon,
+  // comment le prendre ». Le hash du commit n'y repondait pas — huit caracteres qu'on ne
+  // compare a rien de tete, sur un ecran ou on lit a bout de bras. Et « relancer sur ce
+  // code » proposait une relance de trente secondes pour arriver exactement la ou on
+  // etait : une action sans effet, offerte juste parce qu'un bouton tenait dans la place.
+  const lignes = ["<div>en service : <b>v" + d.version + "</b></div>"];
+  if (heure) lignes.push("<div>déployée " + age + " — " + heure + "</div>");
   if (d.a_jour) {
     lignes.push('<div style="color:var(--accent)">c\'est le dernier code écrit</div>');
   } else {
@@ -8578,11 +8562,16 @@ function dessinerDeploiement() {
       + "</b>" + (n ? " · " + n + (n > 1 ? " commits" : " commit") : "") + "</div>");
   }
   p.innerHTML = lignes.join("");
-  const b = document.createElement("button");
-  b.type = "button"; b.className = "maj";
-  b.textContent = d.a_jour ? "relancer sur ce code" : "mettre à jour et relancer";
-  b.onclick = () => lancerRelance(b);
-  p.appendChild(b);
+  // Un bouton seulement quand il y a quelque chose a faire.
+  if (!d.a_jour) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "maj";
+    b.textContent = "⟳ mettre à jour";
+    b.title = "reprendre cette conversation sur la v" + d.version_disque
+      + " — le fil est repris, seule l'attente est perdue";
+    b.onclick = () => lancerMiseAJour(b);
+    p.appendChild(b);
+  }
   placerPanneau(p);
 }
 
@@ -8590,8 +8579,6 @@ function brancherDeploiement() {
   const b = document.getElementById("deploie");
   const p = document.getElementById("choix-deploie");
   if (!b || !p) return;
-  const m = document.getElementById("maj-vite");
-  if (m) m.onclick = () => lancerRelance(m, "⟳ relance…");
   b.onclick = (ev) => {
     ev.stopPropagation();
     p.hidden = !p.hidden;

@@ -4810,7 +4810,18 @@ async function testerPropositions() {
 // qu'on verifie ici, c'est que la pastille le DIT, sans qu'on ait rien a ouvrir.
 function testerVersionEnService() {
   const b = document.getElementById('deploie');
-  const vite = document.getElementById('maj-vite');
+  const pan = document.getElementById('choix-deploie');
+  // Ce que le panneau PROPOSE, une fois ouvert : le seul endroit d'ou la mise a jour
+  // se lance depuis qu'il n'y a plus de bouton en double dans la rangee.
+  // On lit les ENFANTS reels, pas un querySelector : le banc d essai invente l element
+  // manquant et le range dans les enfants, donc « est-ce qu il y a un bouton ? » y
+  // repondrait toujours oui — et le test ne protegerait rien.
+  const ouvrir = () => {
+    pan.hidden = false; dessinerDeploiement();
+    const maj = Array.from(pan.children || [])
+      .filter(c => (c.className || '') === 'maj');
+    return { html: pan.innerHTML || '', maj: maj.length ? maj[0] : null };
+  };
   const lu = () => ({
     num: (b.querySelector('.num').textContent || ''),
     quand: (b.querySelector('.quand').textContent || ''),
@@ -4826,7 +4837,17 @@ function testerVersionEnService() {
   dire(/^\d{2}\/\d{2} \d{2}:\d{2}$/.test(v.quand),
        'et le jour et l heure de la mise en service, sans clic (' + v.quand + ')');
   dire(!b.classList.contains('vieux'), 'rien d alarmant quand c est le dernier code ecrit');
-  dire(vite.hidden === true, 'et aucun bouton de mise a jour a presser');
+  dire(document.getElementById('maj-vite') === null,
+       'et plus de second bouton gris qui redit en petit ce que la pastille dit deja');
+  let o = ouvrir();
+  dire(o.maj === null,
+       'a jour, le panneau ne propose rien a presser : relancer pour revenir au meme '
+       + 'endroit coute trente secondes et ne change rien');
+  dire(!/abc12345/.test(o.html),
+       'et il ne montre pas le hash du commit, qu on ne compare a rien de tete');
+  dire(/dernier code écrit|dernier code ecrit/.test(o.html),
+       'il repond a la seule question posee : est-ce que je tiens le dernier code');
+  pan.hidden = true;
   dire(/il y a 20 min/.test(v.titre),
        'l age complet reste a portee, en infobulle (' + v.titre + ')');
 
@@ -4839,8 +4860,13 @@ function testerVersionEnService() {
   dire(b.classList.contains('vieux'), 'et elle le dit aussi par la couleur');
   dire(/^\d{2}\/\d{2} \d{2}:\d{2}$/.test(v.quand),
        'la date reste celle de ce qui TOURNE, pas de ce qui est ecrit');
-  dire(vite.hidden === false && /0\.46\.0/.test(vite.title || ''),
-       'et le bouton de mise a jour nomme la version qu on prendrait');
+  o = ouvrir();
+  dire(o.maj !== null && /mettre à jour|mettre a jour/.test(o.maj.textContent || ''),
+       'du retard, donc le panneau propose de prendre le code ecrit');
+  dire(/0\.46\.0/.test(o.maj.title || ''),
+       'et il nomme la version qu on prendrait (' + (o.maj.title || '') + ')');
+  dire(/3 commits/.test(o.html), 'en disant combien de commits separent les deux');
+  pan.hidden = true;
 
   // --- une conversation qui vient de demarrer ---------------------------------------
   majDeploiement({ version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
@@ -4870,10 +4896,7 @@ function testerVersionEnService() {
   const d = { version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
               depuis: ilYA(7200), retard: 0, a_jour: true };
   majDeploiement(d);
-  const pan = document.getElementById('choix-deploie');
-  pan.hidden = false;
-  dessinerDeploiement();
-  dire((pan.innerHTML || '').indexOf(lu().quand) >= 0,
+  dire((ouvrir().html).indexOf(lu().quand) >= 0,
        'le detail affiche la meme heure que la pastille, pas une seconde derivee');
   pan.hidden = true;
 }
