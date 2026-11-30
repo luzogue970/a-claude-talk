@@ -418,6 +418,83 @@ setTimeout(async () => {
     await poser();
   }
 
+  // --- le panneau des choses en attente, OUVERT, sur un vrai telephone ---------------
+  // Jamais mesure : il ne s ouvre qu au doigt, donc jamais dans une page au repos. C est
+  // ainsi qu une question longue et son contexte ont pu s y tasser en colonnes de deux mots
+  // — « tout est sur deux lignes au lieu d avoir un truc lisible sur telephone ».
+  {
+    const pan = document.getElementById("choix-prop");
+    props = [{
+      cle: "q1", genre: "question", projet: "home-sweet-home",
+      quand: Date.now() / 1000 - 3600,
+      texte: "Tu veux que je branche le pont vers Sante maintenant, ou que je finisse "
+        + "d abord la veille des capteurs de presence du salon ?",
+      contexte: "Le pont vers Sante lit deja les pas du telephone, mais rien ne les ecrit "
+        + "cote maison : la carte reste vide tant qu un capteur ne pousse pas la valeur. "
+        + "La veille des capteurs, elle, est ecrite mais jamais branchee — elle tournerait "
+        + "des ce soir si on lui donnait son creneau.",
+    }, {
+      cle: "p1", projet: "home-sweet-home", quand: Date.now() / 1000 - 7200,
+      texte: "Poser une prise Zigbee en amont de la lampe du couloir.",
+    }];
+    propsFaites = [{ cle: "f1", etat: "ecartee", projet: "home-sweet-home",
+                     texte: "Colorer les propositions du flux.",
+                     quand: Date.now() / 1000 - 90000 }];
+    if (typeof majPastilleProps === "function") majPastilleProps();
+    if (typeof ctxOuverts !== "undefined") ctxOuverts.add("q1");
+    pan.hidden = false;
+    dessinerProps();
+    if (typeof placerPanneau === "function") placerPanneau(pan);
+    await poser();
+    const rp = pan.getBoundingClientRect();
+    const st = el => (el ? getComputedStyle(el) : null);
+    const mesure = el => {
+      const s = st(el);
+      if (!s) return null;
+      const b = el.getBoundingClientRect();
+      return { px: parseFloat(s.fontSize), ligne: parseFloat(s.lineHeight),
+               h: Math.round(b.height), w: Math.round(b.width),
+               // Combien de lignes le texte occupe reellement : c est ca qui dit
+               // « etouffe », pas la largeur du bloc.
+               lignes: Math.round(b.height / (parseFloat(s.lineHeight) || 1)) };
+    };
+    // Combien de lignes le texte occupe VRAIMENT. h/line-height ne marche pas sur un
+    // bouton : sa line-height vaut « normal », donc NaN, et la division rendait la
+    // hauteur en pixels comme si c etaient des lignes.
+    const lignesDe = el => {
+      try {
+        const g = document.createRange();
+        g.selectNodeContents(el);
+        return g.getClientRects().length || 1;
+      } catch (e) { return 1; }
+    };
+    const actes = [...pan.querySelectorAll(".actes button")];
+    releve.panneau = {
+      w: Math.round(rp.width), h: Math.round(rp.height),
+      page: document.body.clientWidth, vue: innerHeight,
+      // Un panneau qui sort de l ecran par la gauche ou par la droite : les deux arrivent,
+      // selon le bord sur lequel il s ancre.
+      deborde: Math.max(0, Math.ceil(rp.right) - document.body.clientWidth)
+             + Math.max(0, -Math.floor(rp.left)),
+      quoi: mesure(pan.querySelector(".quoi")),
+      ctx: mesure(pan.querySelector(".ctx")),
+      meta: mesure(pan.querySelector(".meta")),
+      actes: actes.map(x => {
+        const b = x.getBoundingClientRect();
+        return { w: Math.round(b.width), h: Math.round(b.height),
+                 // Le libelle tient-il sur UNE ligne dans le bouton qu on lui donne ?
+                 lignes: lignesDe(x),
+                 coupe: x.scrollWidth > Math.ceil(x.clientWidth) + 1,
+                 mot: (x.textContent || "").trim() };
+      }),
+    };
+    pan.hidden = true;
+    props = []; propsFaites = [];
+    if (typeof ctxOuverts !== "undefined") ctxOuverts.clear();
+    if (typeof majPastilleProps === "function") majPastilleProps();
+    await poser();
+  }
+
   releve.entete = document.querySelector("header").offsetHeight;
   // Dicter et lire sont caches tant que le navigateur n'a pas dit qu'il savait enregistrer
   // ou parler. On les decouvre pour les mesurer : c'est l'etat dans lequel un telephone les
@@ -932,6 +1009,48 @@ for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) 
 if (rt.replie && rt.replie.props) {
   dire(rt.replie.props.h >= 36,
        `sur téléphone c est une vraie cible au pouce (${rt.replie.props.h} px de haut)`);
+}
+
+// --- ce qui attend, ouvert sur un telephone : ca doit se LIRE --------------------------
+// Le 30 novembre 2026 : « la question de base est plus longue et le contexte est plus long,
+// et du coup tout est sur deux lignes au lieu d avoir un truc lisible sur telephone, tous
+// les textes sont un peu etouffes ». Mesure a 390 px : le texte de la question tenait dans
+// une colonne de 70 px et descendait sur 13 lignes, dans un panneau de 460 px de large. La
+// ligne voisine, elle, en faisait 404 — une seule des deux portait la classe « q », celle
+// de la pastille de quota de l en-tete, avec son display:inline-flex et son nowrap.
+{
+  const b = rt.panneau;
+  if (!b) {
+    dire(false, "le panneau des choses en attente n a pas pu être mesuré sur téléphone");
+  } else {
+    dire(b.deborde === 0,
+         `sur téléphone, ce qui attend tient dans l écran (${b.w} px dans ${b.page}, `
+         + `${b.deborde} px dehors)`);
+    dire(b.w >= b.page * 0.9,
+         `et il prend la largeur au lieu de se serrer (${b.w} px sur ${b.page})`);
+    dire(b.h <= b.vue * 0.9,
+         `sans manger l écran en hauteur (${b.h} px sur ${b.vue})`);
+    // Le coeur du defaut : un bloc de texte large de deux mots.
+    for (const [quoi, m, mini] of [["la phrase qui attend", b.quoi, 13],
+                                   ["le passage d où elle vient", b.ctx, 12]]) {
+      if (!m) { dire(false, `${quoi} : introuvable dans le panneau`); continue; }
+      dire(m.w >= b.w * 0.75,
+           `${quoi} occupe la largeur du panneau (${m.w} px sur ${b.w})`);
+      dire(m.px >= mini,
+           `et elle se lit dans la main (${m.px} px, ${mini} minimum)`);
+      dire(m.lignes <= 8,
+           `sans tomber en colonne (${m.lignes} lignes)`);
+    }
+    if (b.meta) {
+      dire(b.meta.lignes <= 2,
+           `la ligne de dessous ne se replie pas en escalier (${b.meta.lignes} lignes)`);
+    }
+    for (const x of b.actes || []) {
+      dire(x.h >= 40, `« ${x.mot} » se presse au doigt (${x.h} px de haut)`);
+      dire(!x.coupe && x.lignes === 1,
+           `et son libellé tient sur une ligne (${x.w} px de large, ${x.lignes})`);
+    }
+  }
 }
 
 fs.rmSync(dossier, { recursive: true, force: true });

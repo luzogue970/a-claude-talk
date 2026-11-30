@@ -1602,7 +1602,11 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
    sur son bord droit partirait hors de l'ecran par la gauche. Sur telephone la rangee
    s'aligne a droite, et l'ancre repasse a droite (voir le bloc <= 760px). */
 #choix-prop{position:absolute;top:calc(100% + 8px);left:0;z-index:30;
-  width:max-content;max-width:min(460px, calc(100vw - 32px));
+  /* Largeur POSEE, pas deduite du contenu. En max-content elle dependait de la plus longue
+     ligne du moment : le panneau changeait de largeur a chaque ouverture, et sur telephone
+     il se calait sur ce que le contenu acceptait de ceder. box-sizing parce que le padding
+     de 12 px ferait sinon deborder la fenetre de 24 px exactement. */
+  width:min(460px, calc(100vw - 20px));box-sizing:border-box;
   max-height:min(70vh, 620px);overflow-y:auto;
   background:var(--carte);border:1px solid var(--bord);border-radius:10px;padding:10px 12px;
   box-shadow:0 12px 32px #00000080;font-size:11.5px;color:var(--faible)}
@@ -1610,7 +1614,13 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #choix-prop .p{border-left:2px solid #d8a65766;padding:7px 9px;border-radius:0 6px 6px 0}
 #choix-prop .p+.p{margin-top:6px;border-top:1px solid #ffffff10}
 #choix-prop .quoi{color:var(--texte);line-height:1.5;white-space:pre-wrap}
-#choix-prop .p.q{border-left-color:#7aa2d8aa}
+/* « att » et pas « q » : .q est deja la pastille de quota de l'en-tete, et elle porte
+   display:inline-flex + white-space:nowrap. Une ligne de ce panneau qui s'appelait « q »
+   devenait donc une boite inline dont les enfants se serraient a leur largeur minimale —
+   mesure du 30 novembre 2026 sur un telephone : le texte tombait a 70 px de large sur
+   13 lignes, pendant que la ligne voisine, elle, en faisait 404. Deux classes d'une lettre
+   dans deux coins de la page finissent toujours par se rencontrer. */
+#choix-prop .p.att{border-left-color:#7aa2d8aa}
 #choix-prop .marq{color:#8ab4e8;font-weight:700;margin-right:6px}
 #choix-prop .meta{color:#5a636e;margin-top:4px;display:flex;gap:8px;align-items:center;
   flex-wrap:wrap}
@@ -2616,6 +2626,19 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #choix-prop { left: auto; right: 0; }
   /* Et le bouton lui-meme se presse au doigt comme les autres de la rangee. */
   #props { min-height: 40px; padding: 4px 12px; }
+  /* Le panneau se lit sur un telephone, donc il prend la largeur et le texte grandit.
+     11,5 px tenaient sur un ecran de bureau a 60 cm ; dans la main, la phrase qui propose
+     etait « etouffee » — c'est le mot — et le passage d'ou elle vient encore plus petit
+     qu'elle. Ici le contenu passe avant la compacite : c'est la seule chose qu'on vient
+     lire. */
+  #choix-prop { width: calc(100vw - 16px); max-height: min(72vh, 620px); padding: 11px 12px; }
+  #choix-prop .quoi { font-size: 14px; line-height: 1.5; }
+  #choix-prop .ctx { font-size: 13px; line-height: 1.6; max-height: 46vh; padding: 9px 11px; }
+  #choix-prop .meta, #choix-prop .ctxb { font-size: 12.5px; }
+  #choix-prop .actes button { font-size: 13px; min-height: 44px; }
+  #choix-prop .arch > button { font-size: 12.5px; min-height: 40px; }
+  #choix-prop .p.fini .actes button { font-size: 12.5px; min-height: 38px; }
+  #choix-prop .pied { font-size: 12px; }
   .zone-direct { order: 3; margin-left: 0; flex: 1 1 100%; flex-wrap: wrap; gap: 6px 8px;
     justify-content: flex-end; }
   #alerte-entete { order: 1; flex: 0 1 auto; min-width: 0; max-width: 100%;
@@ -6244,7 +6267,7 @@ function dessinerProps() {
     // le jour ou on l'ecrit et opaque trois semaines apres, et la conversation d'origine
     // etait alors le seul endroit ou aller chercher POURQUOI.
     const ouvert = ctxOuverts.has(p.cle);
-    html += '<div class="p' + (q ? " q" : "") + '" data-cle="' + ech(p.cle) + '">'
+    html += '<div class="p' + (q ? " att" : "") + '" data-cle="' + ech(p.cle) + '">'
       + '<div class="quoi">' + (q ? '<span class="marq">?</span>' : "") + ech(p.texte) + "</div>"
       + (ou || p.contexte
          ? '<div class="meta">' + (ou ? "<span>" + ech(ou) + "</span>" : "")

@@ -1,6 +1,36 @@
 # claude-talk — conventions de travail
 
 
+## Mobile first : l'écran de référence est un téléphone, pas un écran de bureau
+
+Cette app se vit **à la voix, sur un iPhone**, une main sur le téléphone. L'écran de
+bureau existe — c'est celui où on la développe — mais il n'est jamais celui qui décide.
+Toute question de rendu se tranche d'abord à **390 px de large**, et seulement ensuite
+au large.
+
+Concrètement, pour toute interface nouvelle ou touchée :
+
+- **Ce qui se presse fait au moins 40 px de haut.** Un bouton qu'on rate à la première
+  tentative est un bouton qu'on ne réessaie pas.
+- **Ce qui se lit fait au moins 13 px**, et le texte principal 14. Ce qui est confortable
+  à soixante centimètres est étouffé dans la main.
+- **Un panneau prend la largeur qu'on lui donne, pas celle que son contenu concède.**
+  `width:max-content` est un piège : la largeur change à chaque ouverture, et au premier
+  texte long elle s'effondre.
+- **Les classes courtes se rencontrent.** Mesuré le 30 novembre 2026 : la ligne question
+  du panneau des choses en attente portait la classe `q` — déjà prise par la pastille de
+  quota de l'en-tête, avec son `display:inline-flex` et son `white-space:nowrap`. Le texte
+  tombait à **70 px de large sur 13 lignes** pendant que la ligne voisine en faisait 404.
+  Rien ne débordait, rien ne levait d'erreur : c'était juste illisible.
+
+**Et ça se mesure, ça ne se regarde pas.** `voix/test_rendu.js` rend la page dans un vrai
+Chrome, deux fois : au large, et à `rendre(390, 844)`. Ce qui ne s'ouvre qu'au doigt —
+un panneau, un menu — ne se mesure dans aucune page au repos : il faut l'**ouvrir dans le
+test**, rempli d'un contenu long, sinon l'assertion passe sur un panneau vide et ne
+protège rien. Les tailles de police, le nombre de lignes qu'un texte occupe vraiment et
+la hauteur des cibles s'y affirment comme le reste.
+
+
 ## Versions : une tâche finie monte le numéro, et la montée atteint l'app
 
 Une carte du tableau de bord qui affiche « sans version » ne peut pas dire si l'app
