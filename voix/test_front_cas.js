@@ -4803,6 +4803,81 @@ async function testerPropositions() {
 // Signale le 23 novembre 2026. Les vignettes du composeur disparaissent a l envoi, donc
 // apres coup rien a l ecran ne distingue « les photos sont parties avec la phrase » de
 // « elles ont ete oubliees en route » — et c est exactement la question qu on se pose.
+// Quelle version je tiens dans la main, et depuis quand.
+// « Quand j'ouvre des conversations je n'arrive pas a savoir si je suis sur la derniere
+// version ou non. » Tout etait deja calcule et publie par le pouls ; la date dormait
+// derriere un clic, et sur telephone le numero lui-meme etait masque sous 420 px. Ce
+// qu'on verifie ici, c'est que la pastille le DIT, sans qu'on ait rien a ouvrir.
+function testerVersionEnService() {
+  const b = document.getElementById('deploie');
+  const vite = document.getElementById('maj-vite');
+  const lu = () => ({
+    num: (b.querySelector('.num').textContent || ''),
+    quand: (b.querySelector('.quand').textContent || ''),
+    titre: b.title || '',
+  });
+
+  // --- a jour, mise en service il y a vingt minutes ---------------------------------
+  const ilYA = s => Date.now() / 1000 - s;
+  majDeploiement({ version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
+                   depuis: ilYA(1200), retard: 0, a_jour: true });
+  let v = lu();
+  dire(/^v0\.45\.1$/.test(v.num), 'la pastille dit le numero de version (' + v.num + ')');
+  dire(/^\d{2}\/\d{2} \d{2}:\d{2}$/.test(v.quand),
+       'et le jour et l heure de la mise en service, sans clic (' + v.quand + ')');
+  dire(!b.classList.contains('vieux'), 'rien d alarmant quand c est le dernier code ecrit');
+  dire(vite.hidden === true, 'et aucun bouton de mise a jour a presser');
+  dire(/il y a 20 min/.test(v.titre),
+       'l age complet reste a portee, en infobulle (' + v.titre + ')');
+
+  // --- du code ecrit depuis -------------------------------------------------------
+  majDeploiement({ version: '0.45.1', version_disque: '0.46.0', commit: 'abc12345',
+                   depuis: ilYA(1200), retard: 3, a_jour: false });
+  v = lu();
+  dire(/^v0\.45\.1 ↑3$/.test(v.num),
+       'elle compte les commits ecrits depuis le demarrage (' + v.num + ')');
+  dire(b.classList.contains('vieux'), 'et elle le dit aussi par la couleur');
+  dire(/^\d{2}\/\d{2} \d{2}:\d{2}$/.test(v.quand),
+       'la date reste celle de ce qui TOURNE, pas de ce qui est ecrit');
+  dire(vite.hidden === false && /0\.46\.0/.test(vite.title || ''),
+       'et le bouton de mise a jour nomme la version qu on prendrait');
+
+  // --- une conversation qui vient de demarrer ---------------------------------------
+  majDeploiement({ version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
+                   depuis: ilYA(10), retard: 0, a_jour: true });
+  dire(/a l.instant|à l.instant/.test(lu().titre), 'une mise en service toute fraiche se dit ainsi');
+
+  // --- l age se lit dans l unite qui convient ---------------------------------------
+  for (const [secondes, attendu] of [[30, /à l.instant/], [600, /il y a 10 min/],
+                                     [10800, /il y a 3 h/], [260000, /il y a 3 j/]]) {
+    const r = dateDeploiement({ depuis: ilYA(secondes) });
+    dire(attendu.test(r.age),
+         'deployee depuis ' + secondes + ' s se lit « ' + r.age + ' »');
+  }
+
+  // --- et quand le serveur ne date rien ---------------------------------------------
+  // Un agent lance par un chemin qui ne passe pas par deploiement.py, ou un pouls
+  // tronque : la pastille doit se taire sur la date, pas afficher « 01/01 01:00 ».
+  const rien = dateDeploiement({ version: '0.45.1' });
+  dire(rien.heure === '' && rien.age === '',
+       'sans date de mise en service, elle n en invente pas');
+  majDeploiement({ version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
+                   retard: 0, a_jour: true });
+  dire(lu().quand === '' && /^v0\.45\.1$/.test(lu().num),
+       'le numero reste affiche meme sans sa date');
+
+  // --- le panneau et la pastille ne peuvent pas diverger ------------------------------
+  const d = { version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',
+              depuis: ilYA(7200), retard: 0, a_jour: true };
+  majDeploiement(d);
+  const pan = document.getElementById('choix-deploie');
+  pan.hidden = false;
+  dessinerDeploiement();
+  dire((pan.innerHTML || '').indexOf(lu().quand) >= 0,
+       'le detail affiche la meme heure que la pastille, pas une seconde derivee');
+  pan.hidden = true;
+}
+
 function testerJointesVues() {
   flux.innerHTML = '';
   recevoir({ genre: 'toi', texte: 'regarde ces deux captures',
@@ -4847,6 +4922,7 @@ function testerJointesVues() {
       .then(testerPropositions)
       .then(testerCopie)
       .then(testerJointesVues)
+      .then(testerVersionEnService)
       .catch(e => { console.error('  ECHEC asynchrone : ' + (e && e.stack || e)); ok = false; })
       .then(() => {
         console.log('\n' + faits + ' verifications — ' + (ok ? 'TOUT VERT' : 'DES ECHECS'));

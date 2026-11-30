@@ -1387,6 +1387,16 @@ header{position:sticky;top:0;z-index:5;background:#0e1116ee;backdrop-filter:blur
 #deploie.vieux{border-color:var(--outil);color:#e3b341}
 #deploie .pt{width:6px;height:6px;border-radius:999px;background:var(--faible);flex:none}
 #deploie.vieux .pt{background:#e3b341}
+/* La date se lit APRES le numero, et plus discretement que lui : on cherche d'abord
+   « quelle version », et la date ne sert qu'a trancher entre deux numeros identiques. */
+#deploie .quand{color:#6b7684;font-size:10.5px;font-weight:400}
+#deploie.vieux .quand{color:#b08c3e}
+#deploie:hover .quand{color:var(--faible)}
+#deploie .quand:empty{display:none}
+/* Poussee au bord droit du rang : entre elle et le nom de la conversation, tout l'espace
+   disponible. Deux choses qu'on lit a des moments differents ne se mettent pas cote a cote. */
+#coin-version{flex:0 0 auto;margin-left:auto}
+#choix-deploie{left:auto;right:0}
 /* Le bouton de mise a jour. Il n'est pas une annonce : il ne se montre pas, ne clignote
    pas et ne s'efface pas tout seul. Il est LA tant que le code ecrit n'est pas celui qui
    tourne, et il disparait quand il n'a plus rien a faire. Rien a surveiller, rien a
@@ -2613,6 +2623,11 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   /* Reduit a rien, il reste son point colore : une pastille de huit pixels qui dit encore
      « ça se reconnecte » ou « c'est perdu ». Mieux qu'un mot coupe en deux. */
   #etat::before { flex: none; }
+  /* La version passe APRES l'etat, donc tout au bord droit. Sans cette ligne elle
+     s'arretait a 130 px du bord : sur telephone #etat porte « order: 1 » et passait
+     donc derriere elle, et une marge automatique ne rattrape pas un ordre. Mesure du
+     30 novembre 2026 : bord droit a 130 px avant, 16 px apres. */
+  #coin-version, #maj-vite { order: 1; }
   /* Alignes a DROITE, et seulement sur petit ecran : c'est le cote ou se trouve le pouce
      d'une main qui tient le telephone, et le haut de l'ecran est deja la zone la plus
      penible a atteindre — autant ne pas y ajouter la traversee complete de la largeur.
@@ -2626,6 +2641,11 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #choix-prop { left: auto; right: 0; }
   /* Et le bouton lui-meme se presse au doigt comme les autres de la rangee. */
   #props { min-height: 40px; padding: 4px 12px; }
+  /* La pastille de version se presse au doigt comme ses voisines, mais elle ne grossit
+     pas avec elles : c'est un reperage, pas une commande. Elle garde donc sa cible de
+     40 px et son corps de 11,5 — « en petit, en haut a droite ». */
+  #deploie { min-height: 40px; font-size: 11.5px; padding: 4px 10px; }
+  #choix-deploie { left: auto; right: 0; }
   /* Le panneau se lit sur un telephone, donc il prend la largeur et le texte grandit.
      11,5 px tenaient sur un ecran de bureau a 60 cm ; dans la main, la phrase qui propose
      etait « etouffee » — c'est le mot — et le passage d'ou elle vient encore plus petit
@@ -2757,13 +2777,16 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 }
 
 @media (max-width: 420px) {
-  /* La pastille de version tombe a sa seule puce coloree : a jour, elle n'a rien a dire
-     et c'est la hauteur de la conversation qu'on defend ; en retard, la couleur suffit a
-     faire ouvrir le panneau, qui lui a toute la place de s'expliquer. */
-  #deploie .num { display: none; }
+  /* Le numero NE disparait PAS. Il tombait ici a sa seule puce coloree, « pour defendre
+     la hauteur de la conversation » — sauf que c'est sur cet ecran-la, et seulement sur
+     celui-la, qu'on se demande quelle version on tient. Une information qu'on cache
+     exactement sur l'appareil qui la reclame n'est pas une information discrete, c'est
+     une information absente : 30 novembre 2026, « je n'arrive pas a savoir si je suis
+     sur la derniere version ». La hauteur se prend ailleurs. */
+  #deploie .num { display: inline; }
   /* Le libelle se raccourcit, le bouton reste : c'est lui qui compte. */
   #maj-vite { padding: 2px 8px; font-size: 11px; }
-  #deploie { padding: 2px 7px; }
+  #deploie { padding: 2px 7px; gap: 4px; }
 
   /* Recalibre : la rangee porte un rond de plus depuis que cet appareil peut lire et
      dicter lui-meme. Mesure a 390 px — 360 px de contenu pour 366 disponibles, plus les
@@ -2816,6 +2839,19 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     <span id="ou" hidden></span>
   </h1>
   <span id="etat" class="e-listening">connexion…</span>
+  <!-- La version EN SERVICE, et le jour et l'heure de sa mise en service. Elle a vecu dans
+       la zone « ce qui se passe », et elle y etait introuvable sur un telephone : cette
+       zone se replie a `max-height:0` des 160 px de defilement, et sous 420 px le numero
+       lui-meme etait masque — il ne restait qu'une puce de six pixels. « Quand j'ouvre des
+       conversations, je n'arrive pas a savoir si je suis sur la derniere version. »
+       Ici, dans le rang du titre : c'est la seule rangee qui survit au repli, celle que le
+       h1 habite pour la meme raison. A droite, loin du nom de la conversation, parce qu'on
+       ne la lit pas en lisant — on la cherche, une fois, apres avoir corrige quelque chose. -->
+  <span class="avec-choix" id="coin-version">
+    <button type="button" id="deploie" title="version en service"></button>
+    <div id="choix-deploie" hidden></div>
+  </span>
+  <button type="button" id="maj-vite" hidden></button>
   </div>
   <span id="alerte-entete" class="alerte" style="display:none"></span>
   <!-- Apparait UNIQUEMENT quand le serveur sert une page plus recente que celle-ci. Le reste
@@ -2866,11 +2902,6 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     <button type="button" id="convs" title="les conversations de ce dossier"></button>
     <div id="choix-conv" hidden></div>
   </span>
-  <span class="avec-choix">
-    <button type="button" id="deploie" title="version en service"></button>
-    <div id="choix-deploie" hidden></div>
-  </span>
-  <button type="button" id="maj-vite" hidden></button>
   <div id="activite"></div>
   </span>
 
@@ -8465,6 +8496,29 @@ function lancerRelance(bouton, texte) {
   envoyerCmd({ cmd: "redeployer" });
 }
 
+// Quand ce qui tourne a ete mis en service, sous deux formes : l'age, qui dit si c'est
+// vieux, et la date d'horloge, qui dit si c'est AVANT ou APRES la correction qu'on vient
+// d'ecrire. L'une sans l'autre ne repond pas : « il y a 3 h » ne se compare a rien entre
+// deux applications, et « 30/11 14:22 » tout seul demande un calcul mental.
+function dateDeploiement(d) {
+  const t = d && d.depuis ? d.depuis * 1000 : 0;
+  if (!t) return { age: "", heure: "", complet: "" };
+  const quand = new Date(t);
+  const ecoule = Math.max(0, (Date.now() - quand.getTime()) / 1000);
+  const age = ecoule < 90 ? "à l'instant"
+    : ecoule < 5400 ? "il y a " + Math.round(ecoule / 60) + " min"
+    : ecoule < 172800 ? "il y a " + Math.round(ecoule / 3600) + " h"
+    : "il y a " + Math.round(ecoule / 86400) + " j";
+  return {
+    age,
+    // Jour et heure, sans l'annee : on compare des deploiements du jour ou de la veille,
+    // jamais de l'an dernier, et chaque caractere se paie sur une rangee de telephone.
+    heure: quand.toLocaleString("fr-FR",
+      { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
+    complet: quand.toLocaleString("fr-FR"),
+  };
+}
+
 function majDeploiement(d) {
   if (!d) return;
   deploie = d;
@@ -8487,13 +8541,20 @@ function majDeploiement(d) {
   if (!b) return;
   const retard = d.retard || 0;
   b.classList.toggle("vieux", !d.a_jour);
-  b.innerHTML = '<span class="pt"></span><span class="num"></span>';
+  b.innerHTML = '<span class="pt"></span><span class="num"></span>'
+    + '<span class="quand"></span>';
   b.querySelector(".num").textContent =
     "v" + d.version + (retard ? " ↑" + retard : "");
-  b.title = d.a_jour
+  // La date EST affichee, pas rangee derriere un clic. C'est la demande telle quelle :
+  // « le jour et l'heure du deploiement, pour savoir si je suis sur la derniere ». Un
+  // detail qu'il faut ouvrir pour voir est un detail qu'on ne consulte jamais.
+  const q = dateDeploiement(d);
+  b.querySelector(".quand").textContent = q.heure;
+  b.title = (d.a_jour
     ? "version " + d.version + " — à jour"
     : retard + (retard > 1 ? " commits écrits" : " commit écrit")
-      + " depuis le démarrage de cette conversation";
+      + " depuis le démarrage de cette conversation")
+    + (q.complet ? " — en service depuis le " + q.complet + " (" + q.age + ")" : "");
   const p = document.getElementById("choix-deploie");
   if (p && !p.hidden) dessinerDeploiement();
 }
@@ -8502,16 +8563,9 @@ function dessinerDeploiement() {
   const p = document.getElementById("choix-deploie");
   if (!p || !deploie) return;
   const d = deploie;
-  // L'heure du deploiement en toutes lettres : « il y a 3 h » dit si c'est vieux, la date
-  // dit si c'est AVANT ou APRES la correction qu'on vient d'ecrire. Les deux sont utiles.
-  const quand = new Date(d.depuis * 1000);
-  const ecoule = Math.max(0, (Date.now() - quand.getTime()) / 1000);
-  const age = ecoule < 90 ? "à l'instant"
-    : ecoule < 5400 ? "il y a " + Math.round(ecoule / 60) + " min"
-    : ecoule < 172800 ? "il y a " + Math.round(ecoule / 3600) + " h"
-    : "il y a " + Math.round(ecoule / 86400) + " j";
-  const heure = quand.toLocaleString("fr-FR",
-    { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  // Le meme calcul que la pastille, et pas un second : deux horodatages derives
+  // separement finissent par ne plus dire la meme heure.
+  const { age, heure } = dateDeploiement(d);
   const lignes = [
     "<div>en service : <b>v" + d.version + "</b> · " + d.commit + "</div>",
     "<div>déployée " + age + " — " + heure + "</div>",

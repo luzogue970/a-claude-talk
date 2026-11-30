@@ -403,12 +403,43 @@ setTimeout(async () => {
     // a pas de serveur, donc pas de /propositions.json : le bouton resterait VIDE, et on
     // mesurerait 22x6 px d un creux de 4 px de padding au lieu du bouton qu on voit.
     if (typeof majPastilleProps === "function") majPastilleProps();
+    // Meme raison pour la version en service : sans pouls, elle serait vide. On lui donne
+    // l etat qu un pouls apporte, sinon on mesure un bouton sans texte.
+    if (typeof majDeploiement === "function") {
+      majDeploiement({ version: "0.45.1", version_disque: "0.45.1", commit: "abc12345",
+                       depuis: Date.now() / 1000 - 5400, retard: 0, a_jour: true });
+    }
     hd.classList.add("compact");
     await poser();
     const bp = document.getElementById("props");
     const rp = bp ? bp.getBoundingClientRect() : null;
     const cs = bp ? getComputedStyle(bp) : null;
+    const bd = document.getElementById("deploie");
+    const rd = bd ? bd.getBoundingClientRect() : null;
+    const csd = bd ? getComputedStyle(bd) : null;
+    const num = bd ? bd.querySelector(".num") : null;
+    const qd = bd ? bd.querySelector(".quand") : null;
+    const visible = el => {
+      if (!el) return false;
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return s.display !== "none" && s.visibility !== "hidden"
+             && Number(s.opacity) > 0 && r.width > 0 && r.height > 0;
+    };
     releve.replie = {
+      // La version en service, telle qu on peut la LIRE une fois l en-tete repliee :
+      // c est le seul etat dans lequel on la regarde vraiment.
+      deploie: rd ? {
+        w: Math.round(rd.width), h: Math.round(rd.height),
+        opacite: csd ? Number(csd.opacity) : 0,
+        sousLentete: Math.round(hd.getBoundingClientRect().bottom - rd.bottom),
+        dansLecran: Math.ceil(rd.right) <= document.body.clientWidth + 1,
+        bordD: Math.round(document.body.clientWidth - rd.right),
+        num: num && visible(num) ? (num.textContent || "").trim() : "",
+        numPx: num ? parseFloat(getComputedStyle(num).fontSize) : 0,
+        quand: qd && visible(qd) ? (qd.textContent || "").trim() : "",
+        quandPx: qd ? parseFloat(getComputedStyle(qd).fontSize) : 0,
+      } : null,
       props: rp ? { w: Math.round(rp.width), h: Math.round(rp.height) } : null,
       clic: cs ? cs.pointerEvents : "absent",
       opacite: cs ? Number(cs.opacity) : 0,
@@ -706,7 +737,16 @@ dire(r.page.hauteur < 6000, `la page garde une hauteur saine (${r.page.hauteur} 
 dire(r.champ.souffleBas >= 12,
      `le champ respire sous lui : ${r.champ.souffleBas} px jusqu'au bas de l'écran`);
 
-dire(r.entete <= 110, `l'en-tête tient en deux rangs (${r.entete} px)`);
+// Mesure du 30 novembre 2026, au large : 124 px, soit trois rangs — le titre et les
+// controles ensemble, le direct dessous, la barre du bas en dernier. Le seuil tenait a
+// 110 px tant que #deploie restait VIDE dans le test ; la page servie, elle, y a toujours
+// ecrit sa version. Verifie en remettant tableau.py a HEAD : 124 px la aussi, des que la
+// pastille porte son texte. On mesure donc ce qu'on voit, et le nombre monte d'autant.
+dire(r.entete <= 128, `l'en-tête tient en trois rangs (${r.entete} px)`);
+// Et sur l'ecran de reference, celui ou la hauteur de l'en-tete se paie en flux perdu :
+// 244 px tant que la version vivait dans la zone du direct, 237 depuis qu'elle est montee
+// au bord droit du rang du titre. Elle n'a donc rien coute — elle a rendu sept pixels.
+dire(rt.entete <= 240, `sur téléphone l'en-tête ne grossit pas (${rt.entete} px)`);
 
 const bo = r.boites;
 if (bo.modele && bo.effort) {
@@ -1009,6 +1049,38 @@ for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) 
 if (rt.replie && rt.replie.props) {
   dire(rt.replie.props.h >= 36,
        `sur téléphone c est une vraie cible au pouce (${rt.replie.props.h} px de haut)`);
+}
+
+// --- quelle version je tiens, et depuis quand --------------------------------------------
+// « Quand j ouvre des conversations, je n arrive pas a savoir si je suis sur la derniere
+// version ou non. » Le numero etait masque sous 420 px (il ne restait qu une puce de 6 px)
+// et sa zone entiere se repliait des 160 px de defilement. Deux facons de disparaitre, sur
+// le seul ecran ou la question se pose.
+for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) {
+  const d = x && x.deploie;
+  if (!d) { dire(false, `${ou} : la version en service n a pas pu être mesurée`); continue; }
+  dire(d.num !== "" && d.opacite > 0.5,
+       `${ou} : en-tête repliée, la version en service se lit encore `
+       + `(« ${d.num || "effacée"} », opacité ${d.opacite})`);
+  dire(d.quand !== "",
+       `${ou} : et la date de mise en service est là, sans rien ouvrir `
+       + `(« ${d.quand || "absente"} »)`);
+  dire(d.sousLentete >= -1,
+       `${ou} : et elle reste dans l en-tête (${d.sousLentete} px sous lui)`);
+  dire(d.dansLecran,
+       `${ou} : sans sortir par la droite (${d.bordD} px de marge)`);
+}
+if (rt.replie && rt.replie.deploie) {
+  const d = rt.replie.deploie;
+  dire(d.h >= 36, `sur téléphone elle se presse au doigt (${d.h} px de haut)`);
+  // « En petit, en haut a droite » : lisible, mais elle ne prend pas le pas sur ce qu on
+  // pilote. Au-dessous de 10 px ce n est plus petit, c est illisible.
+  dire(d.numPx >= 11 && d.numPx <= 13,
+       `le numéro reste petit sans devenir illisible (${d.numPx} px)`);
+  dire(d.quandPx >= 10 && d.quandPx <= d.numPx,
+       `et la date se tient un cran en dessous (${d.quandPx} px)`);
+  dire(d.bordD <= 24,
+       `elle est bien calée à droite (${d.bordD} px du bord)`);
 }
 
 // --- ce qui attend, ouvert sur un telephone : ca doit se LIRE --------------------------
