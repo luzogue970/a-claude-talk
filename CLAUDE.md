@@ -42,9 +42,9 @@ depuis, et le paquet servi au téléphone avait onze jours.
 **À chaque tâche aboutie, après le commit :**
 
 ```
-version-projet fix     # une correction
-version-projet min     # une nouveauté
-version-projet maj     # une rupture
+version-projet fix     # une correction : ce qui marchait marche mieux
+version-projet min     # une nouveauté : quelque chose de neuf m'attend dans l'app
+version-projet maj     # je dois refaire quelque chose (voir ~/.claude/CLAUDE.md)
 git push --follow-tags
 ```
 
