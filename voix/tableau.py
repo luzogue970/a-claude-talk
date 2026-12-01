@@ -5808,14 +5808,6 @@ function recevoir(e, etat = false) {
       majTravail();
       return;
     }
-    // Une transcription qui arrive JUSTE apres une annulation appartient au vocal qu'on
-    // vient de jeter : le serveur avait fini avant de voir la coupure. Elle remonte par le
-    // flux, pas par la reponse HTTP, donc abandonner la requete ne suffit pas a l'arreter.
-    // Dix secondes : au-dela, c'est forcement autre chose — on a reparle depuis.
-    if (e.genre === "partiel" && e.source === "téléphone"
-        && vocalAnnuleA && Date.now() - vocalAnnuleA < 10000) {
-      return;
-    }
     if (e.genre === "partiel") {
       // `final` doit être transmis : une transcription finale ne remplace pas la précédente,
       // elle s'ajoute derrière. Le passer en dur à `false` faisait disparaître le début de
@@ -7365,9 +7357,6 @@ let DELAI_GARDE_ARRET = 1500, gardeArret = null;
 let vocalEnAttente = null;   // { blob, type, quand, secondes }
 let vocalInterrompu = "";    // la raison d'un arret subi, a dire avec l'echec qui suit
 let envoiEnCours = null;     // de quoi abandonner la requete en vol
-// Quand on a annule. Sert de fenetre de refus : une transcription qui arrive JUSTE apres,
-// par le flux, appartient au vocal qu'on vient de jeter et ne doit pas remplir la barre.
-let vocalAnnuleA = 0;
 // --- ce qu'il faut pour que le micro SURVIVE a un aller-retour hors de l'application ------
 //
 // Le defaut vecu, encore : on dicte une fois, on quitte l'application, on y revient, et le
@@ -7559,7 +7548,7 @@ function majBoutonDictee() {
   majMesureCogitation();
   b.title = vocalEnCours ? "arrêter et envoyer l'enregistrement"
           : ouvertureVocal ? "le micro s'ouvre…"
-          : vocalEnvoi ? "transcription en cours sur le PC…"
+          : vocalEnvoi ? "transcription en cours sur le PC — elle ira jusqu'au bout"
           : vocalEnAttente ? "un enregistrement attend la liaison — appuie pour réessayer"
           : "dicter avec le micro de cet appareil — appuie, parle, appuie";
 }
@@ -8222,31 +8211,10 @@ function arreterVocal() {
   catch (_) { libererMicro(); vocalEnCours = false; majBoutonDictee(); }
 }
 
-// Annuler, tout de suite. La requete est abandonnee, et surtout le resultat est REFUSE
-// meme s'il arrive : le serveur a pu finir de transcrire avant de voir la coupure, et son
-// texte remonte alors par le flux d'evenements, pas par la reponse. Sans ce refus, on
-// annulait et le texte apparaissait quand meme une seconde plus tard.
-function annulerVocal() {
-  if (!vocalEnvoi) return;
-  vocalAnnuleA = Date.now();
-  if (envoiEnCours) { try { envoiEnCours.abort(); } catch (_) {} }
-  envoiEnCours = null;
-  vocalEnvoi = false;
-  vocalEnAttente = null;
-  vocalInterrompu = "";
-  majBoutonDictee();
-  // La barre est vidée des deux cotes : ici, et chez l'agent, qui garde sa propre dictee
-  // retenue. La vider d'un seul cote la faisait revenir a la reconnexion suivante.
-  fermerDictee(null);
-  envoyerCmd({ cmd: "barre_vide" });
-  noteBarre("vocal annulé — rien n'a été envoyé à Claude");
-}
-
 async function envoyerVocal(blob, type) {
   vocalEnvoi = true;
-  vocalAnnuleA = 0;
   majBoutonDictee();
-  noteBarre("envoi au PC pour transcription… — appuie sur le micro pour annuler");
+  noteBarre("envoi au PC pour transcription…");
   const controle = typeof AbortController === "function" ? new AbortController() : null;
   envoiEnCours = controle;
   // Un envoi qui ne revient jamais — page gelee en plein transfert, requete avalee par le
@@ -8268,7 +8236,6 @@ async function envoyerVocal(blob, type) {
     const r = await fetch(location.pathname.replace(/\/$/, "") + "/audio",
                           { method: "POST", body: corps,
                             signal: controle ? controle.signal : undefined });
-    if (vocalAnnuleA) return;          // annule pendant l'aller-retour : on ne rend rien
     // Le socle redirige vers sa page de connexion quand la session est tombee. fetch SUIT la
     // redirection et rend un 200 avec du HTML : pris pour un succes, c'etait un vocal qui
     // partait dans le vide sans un mot. Verifie en rejouant la chaine sans cookie.
@@ -8307,9 +8274,10 @@ async function envoyerVocal(blob, type) {
               + `transcrit par ${d.moteur || "le PC"}`
               + (d.secondes ? ` — ${d.secondes} s de parole` : ""));
   } catch (e) {
-    // Annule volontairement : ce n'est pas un echec, et il n'y a rien a garder — c'est
-    // precisement ce qu'on vient de jeter.
-    if (vocalAnnuleA || (e && e.name === "AbortError" && !expire)) return;
+    // Une coupure qui ne vient pas du garde-temps : plus personne n'abandonne la requete
+    // a la main depuis que l'appui n'annule plus, mais un abandon venu d'ailleurs n'est
+    // pas un echec a raconter.
+    if (e && e.name === "AbortError" && !expire) return;
     const cause = vocalInterrompu
       || (expire ? "l'envoi n'a pas abouti en " + Math.round(DELAI_ENVOI_VOCAL / 1000) + " s"
                  : ((e && e.message) || String(e)));
@@ -8373,12 +8341,19 @@ async function basculerDicteeIci() {
   // Une ouverture est en vol : un second appui n'en lance pas une deuxieme — deux flux, et
   // iOS rend le second muet — et ne l'annule pas non plus. Il dit ou on en est.
   if (ouvertureVocal) { noteBarre("le micro s'ouvre… un instant"); return; }
-  // L'envoi est en cours : cet appui l'ANNULE. On vient de parler, on s'entend dire une
-  // betise ou on se ravise — et il faut pouvoir revenir en arriere tout de suite, sans
-  // attendre la fin de la transcription puis effacer le texte a la main. Le bouton pulse
-  // deja en ambre a ce moment-la : appuyer sur ce qui bouge pour l'arreter est le geste
-  // qu'on fait sans y penser, et il evite d'ajouter un bouton a une barre pleine.
-  if (vocalEnvoi) { annulerVocal(); return; }
+  // L'envoi est en cours : on attend, et cet appui ne jette RIEN. Il annulait, et c'etait
+  // une mauvaise idee deux fois. D'abord parce que ça ne marchait pas : le serveur finit
+  // souvent de transcrire avant de voir la coupure, son texte remonte par le flux, et il
+  // fallait une fenetre de refus de dix secondes pour le rattraper — un garde-fou qui
+  // rattrapait un geste dont personne ne voulait. Ensuite parce que la parole n'est pas
+  // ce qu'on jette : un texte qu'on regrette s'efface dans la barre, en le voyant, sans
+  // course contre un aller-retour reseau. Une transcription partie va jusqu'au bout.
+  // Mais l'appui doit s'ARRETER ici : sans ce retour il tombait sur le chemin d'ouverture
+  // et demarrait un second enregistrement pendant que le premier se transcrivait.
+  if (vocalEnvoi) {
+    noteBarre("transcription en cours sur le PC — elle arrive dans la barre");
+    return;
+  }
   // Un enregistrement garde attend son tour : le geste sert a le renvoyer, pas a en empiler
   // un second par-dessus.
   if (vocalEnAttente) { renvoyerVocalEnAttente(); return; }

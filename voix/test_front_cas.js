@@ -2644,11 +2644,13 @@ async function testerRelaisVocal() {
        'et le dit : ' + document.getElementById('note-barre').textContent);
   recorderZombie = false; noteBarre(null); DELAI_GARDE_ARRET = 1500;
 
-  // ---- annuler un vocal en cours d envoi --------------------------------------------------
-  // On vient de parler, on s entend dire une betise, on se ravise. Il faut pouvoir revenir
-  // en arriere TOUT DE SUITE, sans attendre la fin de la transcription puis effacer le texte
-  // a la main.
-  titre('vocal : annuler pendant l envoi');
+  // ---- une transcription partie va jusqu au bout ------------------------------------------
+  // L appui pendant l envoi ANNULAIT. Deux defauts, et le second explique le premier :
+  // ça ne marchait pas — le serveur finissait souvent de transcrire avant de voir la
+  // coupure, son texte remontait par le flux, et il fallait une fenetre de refus de dix
+  // secondes pour le rattraper. Et personne ne voulait de ce geste : un texte qu on
+  // regrette s efface dans la barre, en le voyant, pas en courant apres un aller-retour.
+  titre('vocal : une transcription partie va jusqu au bout');
   brancher(); ouvrirSock();
   await pause();
   noteBarre(null); enregistreurs.length = 0; champ.value = ''; envoyes.length = 0;
@@ -2656,36 +2658,33 @@ async function testerRelaisVocal() {
   btnDicter.onclick(); await tick();      // micro ouvert
   btnDicter.onclick(); await tick();      // relache : l envoi part
   dire(vocalEnvoi === true, 'l envoi est en cours');
-  dire(/annuler/.test(document.getElementById('note-barre').textContent || ''),
-       'et la barre dit comment l annuler : ' + document.getElementById('note-barre').textContent);
+  dire(!/annuler/.test(document.getElementById('note-barre').textContent || ''),
+       'et la barre ne propose plus de l annuler : '
+       + document.getElementById('note-barre').textContent);
   dire(btnDicter.classList.contains('envoi'), 'le bouton pulse pendant l envoi');
 
-  // Le geste : appuyer sur ce qui bouge. Pas de bouton de plus dans une barre pleine.
-  btnDicter.onclick();
-  dire(vocalEnvoi === false, 'un appui annule immediatement, sans attendre la reponse');
-  dire(/annulé/.test(document.getElementById('note-barre').textContent || ''),
-       'et le dit : ' + document.getElementById('note-barre').textContent);
-  dire(envoyes.some(o => o.cmd === 'barre_vide'),
-       'la barre est vidée des deux cotes, ici et chez l agent');
-  dire(!vocalEnAttente, 'rien n est garde : c est justement ce qu on vient de jeter');
+  // Le geste qui annulait. Il ne doit plus rien jeter.
+  btnDicter.onclick(); await tick();
+  dire(vocalEnvoi === true, 'un appui pendant la transcription ne la jette pas');
+  dire(!envoyes.some(o => o.cmd === 'barre_vide'),
+       'et ne vide la barre ni ici ni chez l agent');
+  // Le cas est evalue dans le meme contexte que la page : si la fonction existait encore,
+  // `typeof` la verrait. Un `typeof` sur un nom jamais declare ne jette pas, il rend
+  // 'undefined' — c est exactement ce qu on veut lire ici.
+  dire(typeof annulerVocal === 'undefined', 'il n y a plus de chemin d annulation du tout');
 
-  // Le piege : le serveur a pu finir de transcrire avant de voir la coupure, et son texte
-  // remonte par le FLUX, pas par la reponse. Sans refus, il apparaissait une seconde apres
-  // l annulation.
-  await pause(); await pause();
-  // Le serveur avait fini : il pousse sa transcription par le flux. Elle doit etre refusee.
+  // Et le texte arrive, comme pour n importe quelle dictee : par le flux. La doublure de
+  // l envoi lent repond au bout de 200 ms REELLES — des microtaches ne suffisent pas.
+  await new Promise(r => setTimeout(r, 300));
+  dire(vocalEnvoi === false, 'l envoi se termine de lui meme');
   emettre({ genre: 'ecoute', actif: false, parle: true, source: 'téléphone' });
-  emettre({ genre: 'partiel', texte: 'la betise que je viens de dire', final: true,
+  emettre({ genre: 'partiel', texte: 'ce que je viens de dire', final: true,
             source: 'téléphone' });
-  dire(champ.value === '',
-       'une transcription qui arrive APRES l annulation est refusee : ' + JSON.stringify(champ.value));
-  // Mais une dictee sans rapport, plus tard, passe normalement — on n a pas casse le chemin.
-  vocalAnnuleA = 0;
-  emettre({ genre: 'partiel', texte: 'ce que je dis maintenant', final: true, source: 'téléphone' });
-  dire(/ce que je dis maintenant/.test(champ.value),
-       'et une dictee ulterieure passe toujours : ' + JSON.stringify(champ.value));
+  dire(/ce que je viens de dire/.test(champ.value),
+       'la transcription remplit la barre : ' + JSON.stringify(champ.value));
   fermerDictee(null);
-  audioLent = false; noteBarre(null); champ.value = '';
+  audioLent = false; noteBarre(null); champ.value = ''; vocalEnAttente = null;
+  majBoutonDictee();
 
   // ---- parler dans le vide : jamais -------------------------------------------------------
   // Le cas vecu : micro ouvert, on parle trente secondes, et on apprend a l arret que la
