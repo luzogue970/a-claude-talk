@@ -1287,9 +1287,23 @@ class Voix(Agent):
         try:
             reponse = await self.question_en_cours
         except asyncio.CancelledError:
-            # On ne laisse pas l'attente derriere soi : la page afficherait une question a
-            # laquelle plus personne n'ecoute la reponse.
-            self._fermer_attente()
+            # Une session qui MEURT passe par ici : fermer le processus annule ses taches, et
+            # celle-ci attendait une reponse. On eteint donc l'attente a l'ecran — plus
+            # personne n'ecoute cette reponse-la, le tour qui la portait n'existe plus — mais
+            # on GARDE la question sur le disque. C'est tout ce pourquoi le disque existe :
+            # effacer ici, c'est effacer au seul moment ou la trace sert, et on revenait sur
+            # une conversation arretee sans jamais savoir qu'elle attendait quelque chose.
+            self._fermer_attente(sur_disque=False)
+            # Et on le DIT, tant que la liaison vit encore. Une mort propre laisse le temps
+            # de cette ligne ; elle arrive dans le journal de la page et dans celui du
+            # service, donc on sait apres coup ce qui est reste en plan.
+            try:
+                self._voir("log", niveau="WARNING", source="question",
+                           texte=("la session s'arrête sur une question sans réponse — "
+                                  f"« {dite[:120]} ». Elle est gardée : elle revient à la "
+                                  "réouverture de cette conversation."))
+            except Exception:
+                log.debug("question en plan non signalee", exc_info=True)
             self.question_en_cours = None
             raise
         finally:
@@ -1320,12 +1334,21 @@ class Voix(Agent):
         except Exception:
             log.debug("question non enregistree sur le disque", exc_info=True)
 
-    def _fermer_attente(self) -> None:
+    def _fermer_attente(self, sur_disque: bool = True) -> None:
+        """Éteindre l'attente. `sur_disque=False` l'éteint à l'écran SEULEMENT.
+
+        Les deux ne disent pas la même chose. L'écran dit « plus personne n'attend ta réponse
+        ici » ; le disque dit « cette conversation est restée sur une question ». Une question
+        répondue éteint les deux. Une session qui meurt n'éteint que le premier — sinon la
+        seule trace qui devait survivre à la mort disparaît avec elle.
+        """
         if not getattr(self, "_attente", None):
             return
         marque = self._attente.get("id", "")
         self._attente = None
         self._voir("attente_reponse", actif=False, id=marque)
+        if not sur_disque:
+            return
         try:
             journal.effacer_question(getattr(self.worker, "session_id", None))
         except Exception:
@@ -1411,6 +1434,35 @@ def _tts():
         "TTS indisponible. Soit VOIX_TTS=azure avec AZURE_SPEECH_KEY, soit brancher "
         "des voix Piper fr_FR-* ici (voir README)."
     )
+
+
+def republier_question_laissee(tableau, agent, sid: str | None) -> dict | None:
+    """Rendre à l'écran la question qu'un lancement précédent a laissée en plan.
+
+    C'est l'autre moitié du filet. `_fermer_attente(sur_disque=False)` garde la question
+    quand la session meurt ; celle-ci la ressort. Sans les deux, une conversation fermée sur
+    une question redémarre muette : rien à l'écran, rien dans `/etat.json`, et le superviseur
+    qui notifie les questions en attente ne voit jamais rien à notifier.
+
+    On le dit franchement : il n'y a plus de tour en vol derrière. Répondre maintenant, c'est
+    reparler à Claude — la reprise de session lui rend la question dans son contexte — pas
+    remplir un formulaire resté ouvert.
+    """
+    laissee = journal.question_en_attente(sid)
+    if not laissee:
+        return None
+    agent._attente = dict(laissee)
+    tableau.publier("attente_reponse", actif=True, **laissee)
+    tableau.publier("question", id=laissee.get("id", ""),
+                    texte=laissee.get("texte", ""),
+                    questions=laissee.get("questions") or [],
+                    reprise=True)
+    tableau.publier("log", niveau="WARNING", source="question",
+                    texte=("cette conversation attendait une réponse depuis "
+                           f"{laissee.get('depuis', '?')} — "
+                           f"« {laissee.get('texte', '')[:120]} ». "
+                           "Réponds normalement : ça repart de là."))
+    return laissee
 
 
 async def entrypoint(ctx: JobContext):
@@ -1602,18 +1654,7 @@ async def entrypoint(ctx: JobContext):
     # derriere — repondre maintenant, c'est reparler a Claude, pas remplir un formulaire resté
     # ouvert.
     if reprise_initiale:
-        laissee = journal.question_en_attente(reprise_initiale)
-        if laissee:
-            agent._attente = dict(laissee)
-            tableau.publier("attente_reponse", actif=True, **laissee)
-            tableau.publier("question", id=laissee.get("id", ""),
-                            texte=laissee.get("texte", ""),
-                            questions=laissee.get("questions") or [],
-                            reprise=True)
-            tableau.publier("log", niveau="WARNING", source="question",
-                            texte=("cette conversation attendait une réponse depuis "
-                                   f"{laissee.get('depuis', '?')} — « {laissee.get('texte', '')[:120]} ». "
-                                   "Réponds normalement : ça repart de là."))
+        republier_question_laissee(tableau, agent, reprise_initiale)
 
     # Quel moteur transcrit, et lesquels sont disponibles. Publie tot : c'est la premiere
     # question qu'on se pose quand une transcription est mauvaise.

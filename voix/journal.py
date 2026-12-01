@@ -421,6 +421,19 @@ def conversations(ici: str | None = None, sous_arbre: bool = True,
             g["titre"] = lc["titre"]
         g["ici"] = g["ici"] or lc.get("ici")
         g["sous"] = g["sous"] or lc.get("sous")
+    # Une question REELLEMENT en attente prime sur la devinette. `attend` est jusqu'ici tire
+    # du dernier texte ecrit : une heuristique, qui ne voit rien quand Claude a pose sa
+    # question par l'outil plutot qu'en fin de phrase. Or ce cas-la est justement celui qui
+    # bloque la conversation — et si la session est morte avec sa question en vol, plus rien
+    # ne la signale : son /etat.json a disparu avec le processus, et le superviseur qui
+    # notifie les questions en attente n'a plus rien a lire. Le fichier des questions, lui,
+    # est toujours la. On rend donc la conversation reconnaissable dans la LISTE, sans avoir
+    # a la rouvrir pour l'apprendre.
+    posees = _questions()
+    for g in groupes.values():
+        laissee = posees.get(g.get("session_id") or "")
+        if laissee and laissee.get("texte"):
+            g["attend"] = laissee["texte"]
     # Meme tri que l'index, en une seule cle : ce qui est ICI d'abord, puis ses descendants,
     # puis le reste — et a egalite, le plus recemment touche. On se demande « qu'est-ce que je
     # faisais dans CE projet », pas « qu'ai-je fait de plus recent, ou que ce soit ».

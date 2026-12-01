@@ -178,6 +178,108 @@ async def principal():
             dire(Voix.denouer_attente(b) is False,
                  "dénouer deux fois ne fait rien : il n'y a plus de question")
 
+            print("\n=== TU : éteindre l'écran n'est pas effacer le disque ===")
+            # Les deux disaient la meme chose, et c'etait le defaut : la seule trace faite
+            # pour survivre a la mort du processus etait effacee par la mort du processus.
+            u = AgentFactice()
+            journal.noter_question(WorkerFactice.session_id, {"id": "qu", "texte": "garde-moi"})
+            u._attente = {"id": "qu", "texte": "garde-moi"}
+            u._fermer_attente(sur_disque=False)
+            dire(any(not d.get("actif") for d in u.etats("attente_reponse")),
+                 "l'attente s'éteint à l'écran")
+            garde = journal.question_en_attente(WorkerFactice.session_id)
+            dire(garde and garde.get("texte") == "garde-moi",
+                 "et la question reste sur le disque, là où elle survit à la fermeture")
+            u._attente = {"id": "qu", "texte": "garde-moi"}
+            u._fermer_attente()
+            dire(journal.question_en_attente(WorkerFactice.session_id) is None,
+                 "alors qu'une question répondue, elle, efface les deux")
+
+            print("\n=== TI : une session qui meurt garde sa question ===")
+            # Fermer le processus annule ses taches, et celle qui attendait une reponse
+            # passe par CancelledError. Le cas n'etait pas joue : il effacait le disque.
+            c = AgentFactice()
+            tache3 = asyncio.create_task(poser(c, QUESTIONS))
+            await asyncio.sleep(0.05)
+            dire(bool(journal.question_en_attente(WorkerFactice.session_id)),
+                 "la question est bien en vol, et notée")
+            tache3.cancel()
+            fini = await asyncio.gather(tache3, return_exceptions=True)
+            dire(isinstance(fini[0], asyncio.CancelledError),
+                 "l'annulation traverse : on n'avale pas la mort de la tâche")
+            restee = journal.question_en_attente(WorkerFactice.session_id)
+            dire(restee and "Je remplace" in restee.get("texte", ""),
+                 "la question survit à la mort de la session — c'est tout l'objet du disque")
+            dire(any(not d.get("actif") for d in c.etats("attente_reponse")),
+                 "mais l'attente s'éteint à l'écran : plus aucun tour n'écoute cette réponse")
+            alertes = [d for g, d in c.vus if g == "log" and d.get("source") == "question"]
+            dire(len(alertes) == 1 and alertes[0].get("niveau") == "WARNING",
+                 "et ça part dans le journal, tant que la liaison vit encore")
+            dire(alertes and "Je remplace" in str(alertes[0].get("texte")),
+                 f"en disant LAQUELLE est restée en plan → {str(alertes[0].get('texte'))[:60]!r}"
+                 if alertes else "en disant laquelle est restée en plan")
+
+            print("\n=== TF : je ferme sur une question, je rouvre, elle m'attend ===")
+            # Le parcours entier, celui qu'on vit : la question est posée, la session meurt,
+            # on rouvre la MEME conversation. Sans ce rattrapage elle redémarre muette — rien
+            # à l'écran, rien dans /etat.json, et le superviseur qui notifie les questions en
+            # attente n'a jamais rien à notifier.
+            from agent import republier_question_laissee
+
+            class TableauFactice:
+                def __init__(self):
+                    self.publies = []
+
+                def publier(self, genre, **d):
+                    self.publies.append((genre, d))
+
+            tb, neuf = TableauFactice(), AgentFactice()
+            rendue = republier_question_laissee(tb, neuf, WorkerFactice.session_id)
+            dire(rendue and "Je remplace" in rendue.get("texte", ""),
+                 "la réouverture retrouve la question laissée en plan")
+            rouvertes = [d for g, d in tb.publies if g == "attente_reponse" and d.get("actif")]
+            dire(len(rouvertes) == 1 and "Je remplace" in str(rouvertes[0].get("texte")),
+                 "elle redevient un ÉTAT, donc lisible dans /etat.json et à la reconnexion")
+            dire(bool(rouvertes and rouvertes[0].get("quand")),
+                 "avec l'heure à laquelle elle a été posée, pas celle de la réouverture")
+            reposees = [d for g, d in tb.publies if g == "question"]
+            dire(len(reposees) == 1 and reposees[0].get("reprise") is True,
+                 "et elle se redit à l'écran en s'annonçant comme une reprise")
+            dire(neuf._attente and neuf._attente.get("id") == rendue.get("id"),
+                 "l'agent neuf la reprend à son compte : répondre la referme")
+            dire(any(g == "log" and d.get("niveau") == "WARNING" for g, d in tb.publies),
+                 "et on dit depuis quand elle attend, au lieu de la laisser passer pour neuve")
+            # Une conversation sans question laissée ne publie rien du tout.
+            vide = TableauFactice()
+            dire(republier_question_laissee(vide, AgentFactice(), "sess-jamais-posee") is None
+                 and not vide.publies,
+                 "une conversation qui n'attendait rien rouvre sans bruit")
+
+            print("\n=== TF : et la LISTE la reconnaît, sans qu'on la rouvre ===")
+            # Si on ne rouvre jamais cette conversation, le rattrapage de tout à l'heure
+            # n'arrive jamais : son /etat.json est mort avec le processus. La liste, elle,
+            # se lit sans rien relancer — c'est le dernier endroit où la question peut
+            # encore se voir.
+            vrai_hist = journal.historique
+            journal.historique = lambda *a, **k: [
+                {"fichier": "p/a.jsonl", "session_id": WorkerFactice.session_id,
+                 "projet": "claude-talk", "maj": "2026-12-01T10:00", "tours": 3,
+                 "attend": None},
+                {"fichier": "p/b.jsonl", "session_id": "sess-tranquille",
+                 "projet": "claude-talk", "maj": "2026-12-01T09:00", "tours": 2,
+                 "attend": None},
+            ]
+            try:
+                liste = {c.get("session_id"): c for c in journal.conversations()}
+            finally:
+                journal.historique = vrai_hist
+            morte = liste.get(WorkerFactice.session_id) or {}
+            dire("Je remplace" in str(morte.get("attend")),
+                 f"la conversation morte sur sa question se reconnaît dans la liste → "
+                 f"{str(morte.get('attend'))[:50]!r}")
+            dire(not (liste.get("sess-tranquille") or {}).get("attend"),
+                 "et celle qui n'attendait rien n'est pas marquée au passage")
+
             print("\n=== le format sur disque reste relisible à la main ===")
             journal.noter_question("sess-x", {"id": "q1", "texte": "alors ?"})
             brut = json.loads(journal.QUESTIONS.read_text(encoding="utf-8"))
