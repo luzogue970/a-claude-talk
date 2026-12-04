@@ -295,6 +295,7 @@ def l_agent_note_et_solde_sans_jamais_tomber():
         def __init__(self):
             self.vus = []
             self.enonces = []
+            self.vues = []
 
         def _voir(self, genre, **d):
             self.vus.append((genre, d))
@@ -306,8 +307,9 @@ def l_agent_note_et_solde_sans_jamais_tomber():
         # lignes qui viennent d'être retenues.
         enonces = []
 
-        def _enoncer_plus_tard(self, neuves):
+        def _ficher_plus_tard(self, neuves, reponse=""):
             self.enonces.append([p["texte"] for p in neuves])
+            self.vues.append(reponse)
 
         # La conversation a laquelle ce qui est retenu se rattache. Doublee aussi : la
         # vraie lit l'index des sessions de la machine, et un test ne doit pas ecrire
@@ -326,7 +328,13 @@ def l_agent_note_et_solde_sans_jamais_tomber():
             dire(any(g == "propositions" for g, _ in a.vus),
                  "la page l'apprend tout de suite : la pastille monte sans recharger")
             dire(a.enonces and "borner l'attente" in a.enonces[0][0],
-                 "et sa reformulation en énoncé de tâche est demandée dans la foulée")
+                 "et sa mise en fiche est demandée dans la foulée")
+            # Le defaut du 4 decembre 2026 : la phrase partait SEULE au modele, donc jugee
+            # hors de son paragraphe. « Clore un sondage — aucun connecteur n'expose
+            # HandleMatrixPollEnd » en est sorti, et personne n'a jamais su quoi en faire.
+            dire(a.vues and "C'est fait" in a.vues[0],
+                 "avec la réponse ENTIÈRE : une phrase jugée hors de son paragraphe ne "
+                 "peut pas dire pourquoi elle existe")
             dire("C'est fait" in (propositions.ouvertes()[0].get("contexte") or ""),
                  "avec le passage de la réponse d'où elle vient : c'est le seul endroit "
                  "où le texte complet existe encore")
@@ -678,6 +686,7 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
         def __init__(self):
             self.vus = []
             self.enonces = []
+            self.vues = []
 
         def _voir(self, genre, **d):
             self.vus.append((genre, d))
@@ -692,8 +701,9 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
                                  "sur la page.\n\nTu veux que je monte la version "
                                  "maintenant ?")
 
-        def _enoncer_plus_tard(self, neuves):
+        def _ficher_plus_tard(self, neuves, reponse=""):
             self.enonces.append([p["texte"] for p in neuves])
+            self.vues.append(reponse)
 
         # La conversation a laquelle ce qui est retenu se rattache. Doublee aussi : la
         # vraie lit l'index des sessions de la machine, et un test ne doit pas ecrire
@@ -722,6 +732,14 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
                  "plus tard ne dit plus de quoi il parle sans les deux options")
             dire(any(g == "propositions" for g, _ in a.vus),
                  "la page l'apprend tout de suite, sans recharger")
+            # Le tri qui ferait disparaître exactement ce qu'on vient de sauver : le
+            # modèle répond « rien » à une question — c'en est une, elle ne décrit aucun
+            # travail — et la ligne quitterait la liste. Son titre non plus ne se récrit
+            # pas : « répondre » remet la question CITÉE dans la barre, et un « oui » tout
+            # nu trois jours après n'a de sens que si c'est bien la question qu'on relit.
+            dire(a.enonces == [],
+                 "une question ne part JAMAIS au tri : elle serait jugée « pas une tâche » "
+                 "et sortirait de la liste où on vient de la rattraper")
             dire(all("genre" not in d for g, d in a.vus if g == "propositions"),
                  "sans jamais réécrire le `genre` de l'événement : « propositions » est "
                  "ce que la page attend pour recharger, et le repasser ferait tomber l'appel")
@@ -741,6 +759,243 @@ def l_agent_garde_la_question_qu_on_n_a_pas_honoree():
                 dire(False, f"l'envoi est tombé sur le registre : {e}")
             finally:
                 Path(d, "interdit").chmod(0o700)
+        finally:
+            propositions.FICHIER = ancien
+
+
+# --- TU : une ligne de la liste est une FICHE, ou elle n'est pas une tache ---------------
+def une_ligne_est_une_fiche_ou_n_est_pas_une_tache():
+    print("\n=== chaque ligne dit son genre, pourquoi elle existe, et ce qu'elle change ===")
+    import porte_parole as PP
+    lu = PP.fiches_de
+
+    [f] = lu("1. correction | Borner l'attente de la liaison à trois secondes | au retour "
+             "sur la page la socket met un dixième de seconde à revenir et l'appui arrive "
+             "avant | le micro répond du premier coup quand je reviens sur la page", 1)
+    dire(f.get("genre") == "correction", "le genre se lit : correction")
+    dire(f["texte"].startswith("Borner l'attente"), "le titre est la chose à faire")
+    dire("socket" in f["pourquoi"], "le pourquoi dit le défaut observé")
+    dire("du premier coup" in f["effet"], "et l'effet dit ce que ça change pour moi")
+
+    dire(lu("1. nouveauté | Colorer les propositions dans le flux | rien ne les distingue "
+            "| je les repère sans lire | ", 1)[0]["genre"] == "fonctionnalite",
+         "« nouveauté » est le mot du modèle, « fonctionnalite » la clé du registre : la "
+         "page et le tableau de bord lisent le même fichier")
+
+    # LE cas qui motive tout : « des fois ça pose une question, ou ça donne une
+    # information, et je ne sais même pas ce que ça ferait en envoyant le dev. »
+    dire(lu("1. rien", 1) == [{"rien": True}], "« rien » sort la ligne de la liste")
+    dire(lu("1. Rien\n2. correction | Borner l'attente | parce que | pour ça", 2)[0]
+         == {"rien": True}, "majuscule comprise, et sans décaler la ligne d'à côté")
+
+    # Le repli, et il compte : un modele qui n'a pas tenu la forme a quand meme reformule.
+    # Jeter sa ligne rendrait la liste PIRE qu'avant le tri.
+    nue = lu("1. Borner l'attente de la liaison à trois secondes", 1)[0]
+    dire(nue == {"texte": "Borner l'attente de la liaison à trois secondes"},
+         "une phrase sans barres garde son titre : c'est exactement ce que faisait la "
+         "version d'avant, et c'est un repli honnête")
+    dire(lu("1. inconnu | Borner l'attente | a | b", 1)[0].get("genre") is None,
+         "un genre que le registre ne connaît pas ne s'écrit pas : mieux vaut pas de "
+         "pastille qu'une pastille fausse")
+
+    # Le contrat strict d'avant, et il ne bouge pas : porter la fiche d'une tache sur une
+    # autre coute infiniment plus cher qu'une ligne mal tournee.
+    dire(lu("1. correction | Borner l'attente | a | b", 2) == [],
+         "une ligne manquante annule TOUT")
+    dire(lu("Je vais trier ces phrases pour toi.", 1) == [],
+         "et un modèle qui accuse réception ne donne rien")
+
+    # Des bornes : un « pourquoi » de six lignes chasse les boutons sous la ligne de
+    # flottaison, sur un telephone ou la carte fait 390 px de large.
+    long = "x" * 400
+    f = lu(f"1. correction | {long} | {long} | {long}", 1)[0]
+    dire(len(f["texte"]) <= PP.TITRE_MAX + 1 and len(f["pourquoi"]) <= PP.PHRASE_MAX + 1,
+         f"les champs sont bornés ({len(f['texte'])} et {len(f['pourquoi'])} caractères)")
+
+
+def une_fiche_s_ecrit_sans_changer_d_identite():
+    print("\n=== la fiche se pose sur la ligne, sans la dédoubler ni la rouvrir ===")
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            brut = "Il faudrait un filet pour les conversations sans ligne de fin."
+            [neuve] = propositions.enregistrer([brut], projet="claude-talk", session="ici")
+            cle = neuve["cle"]
+            dire(propositions.preciser(cle, {
+                "genre": "correction",
+                "texte": "Poser un filet sur les conversations sans ligne de fin.",
+                "pourquoi": "une conversation tuée en route ne ferme jamais sa ligne.",
+                "effet": "la liste ne garde plus de conversations qui ne finiront pas."}),
+                 "la fiche s'écrit")
+            [p] = propositions.ouvertes()
+            dire(p["cle"] == cle, "sans changer de clé : la recalculer ferait revenir, "
+                                  "sous un autre nom, ce qu'on vient d'écarter")
+            dire(p["genre"] == "correction" and p["texte"].startswith("Poser un filet"),
+                 "le genre et le titre sont ceux de la fiche")
+            dire("tuée en route" in p["pourquoi"] and "ne finiront pas" in p["effet"],
+                 "le pourquoi et l'effet aussi")
+            dire(p["source"] == brut, "et l'original reste, pour qu'on sache d'où ça vient")
+
+            # Une fiche partielle — le modele n'a pas tenu la forme — ne doit pas effacer
+            # ce qui etait deja la. Sinon un tour rate vide la carte de ses deux phrases.
+            propositions.preciser(cle, {"texte": "Un filet sur les conversations."})
+            [p] = propositions.ouvertes()
+            dire(p.get("pourquoi") and p.get("genre") == "correction",
+                 "une fiche partielle complète, elle n'efface pas")
+
+            dire(propositions.resoudre("Mets en place cette proposition : « " + brut + " »"),
+                 "et la redemander avec les mots d'origine la solde encore")
+        finally:
+            propositions.FICHIER = ancien
+
+
+def ce_qui_n_etait_pas_une_tache_quitte_la_liste_sans_revenir():
+    print("\n=== ce qui n'était pas une tâche sort de la liste, et ne revient pas ===")
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            constat = ("Il faudrait noter que le connecteur n'expose pas "
+                       "HandleMatrixPollEnd.")
+            [p] = propositions.enregistrer([constat], session="ici")
+            dire(propositions.sans_tache(p["cle"]), "elle se sort de la liste")
+            dire(propositions.compter() == 0, "elle n'attend plus rien")
+            # « Déjà tranché » est la place des décisions de Mathieu. Y relire un tri
+            # automatique lui ferait croire qu'il a écarté quelque chose lui-même.
+            dire(propositions.tranchees(session="ici") == [],
+                 "et elle n'est pas dans « déjà tranché » : ce n'est pas un geste de "
+                 "Mathieu, c'est un tri")
+            # LE garde-fou : le bilan du tour suivant répète la phrase mot pour mot. Sans
+            # la clé gardée au fichier, elle reviendrait à chaque tour, pour toujours.
+            dire(propositions.enregistrer([constat], session="ici") == [],
+                 "le bilan du tour suivant la répète : elle ne revient pas")
+        finally:
+            propositions.FICHIER = ancien
+
+
+# --- TI : l'agent écrit les fiches, et vide ce qui n'en était pas ------------------------
+async def l_agent_fiche_ce_qu_il_a_retenu():
+    print("\n=== l'agent met en fiche ce qu'il a retenu, et sort le reste de la liste ===")
+    import agent as A
+    import porte_parole as PP
+
+    class AgentMinimal:
+        conv = None
+
+        def __init__(self):
+            self.vus = []
+
+        def _voir(self, genre, **d):
+            self.vus.append((genre, d))
+
+        _ficher = A.Voix._ficher
+
+    with tempfile.TemporaryDirectory() as d:
+        ancien, ancien_q = propositions.FICHIER, PP.qualifier
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            neuves = propositions.enregistrer(
+                ["Borner l'attente de la liaison à trois secondes.",
+                 "Noter que le connecteur n'expose pas HandleMatrixPollEnd."],
+                session="ici")
+            dire(len(neuves) == 2, "deux lignes retenues par l'extraction")
+
+            vu = {}
+
+            async def fausse(reponse, textes):
+                # Aucun appel de modèle : une suite par défaut ne dépense pas d'argent.
+                vu["reponse"], vu["textes"] = reponse, textes
+                return [{"genre": "correction", "texte": "Borner l'attente de la liaison.",
+                         "pourquoi": "la socket revient après l'appui.",
+                         "effet": "le micro répond du premier coup."},
+                        {"rien": True}]
+
+            PP.qualifier = fausse
+            a = AgentMinimal()
+            await a._ficher(neuves, "le compte rendu entier")
+
+            dire(vu.get("reponse") == "le compte rendu entier",
+                 "la réponse entière part au modèle, pas la phrase toute seule")
+            restent = propositions.ouvertes(session="ici")
+            dire(len(restent) == 1, f"une seule ligne reste dans la liste → {len(restent)}")
+            dire(restent[0]["genre"] == "correction" and restent[0].get("effet"),
+                 "et elle porte sa fiche : genre, pourquoi, effet")
+            dire(any(g == "propositions" for g, _ in a.vus),
+                 "la page relit sa liste : des lignes viennent de changer de texte et "
+                 "d'autres ont disparu — rien d'autre ne le lui dirait")
+
+            # Le repli total : le modèle n'a rien rendu. La liste reste celle d'avant —
+            # des titres bruts — plutôt que de se vider.
+            async def muette(reponse, textes):
+                return []
+
+            PP.qualifier = muette
+            autres = propositions.enregistrer(["Un filet pour les lignes de fin."],
+                                              session="ici")
+            await a._ficher(autres, "peu importe")
+            dire(propositions.compter(session="ici") == 2,
+                 "un modèle muet ne vide pas la liste : le texte d'origine fait foi")
+
+            # Et une fiche qui lève ne doit pas emporter les autres.
+            async def mauvaise(reponse, textes):
+                return [{"rien": True}, {"genre": "correction", "texte": "ok"}]
+
+            PP.qualifier = mauvaise
+            await a._ficher(autres, "peu importe")
+            dire(propositions.compter(session="ici") == 1,
+                 "et une fiche de trop ne fait rien tomber")
+        finally:
+            propositions.FICHIER, PP.qualifier = ancien, ancien_q
+
+
+# --- TF : je lis la liste, et je sais quoi en faire --------------------------------------
+def je_lis_la_liste_et_je_sais_quoi_en_faire():
+    print("\n=== je lis une ligne, et je sais ce que je lance en l'envoyant ===")
+    page = (Path(__file__).parent / "tableau.py").read_text(encoding="utf-8")
+    dire('class="g ' in page and "nouveauté" in page and "correction" in page,
+         "la carte porte une pastille qui dit de quoi il s'agit, avant même le titre")
+    dire('class="pq"' in page and 'class="ef"' in page,
+         "et les deux phrases qui manquaient : pourquoi, et ce que ça change")
+    dire("p.pourquoi ?" in page and "p.effet ?" in page,
+         "posées seulement si la ligne les porte : le registre d'avant n'en a pas, et "
+         "une ligne vide sous le titre ferait croire à un défaut d'affichage")
+    # Ce qui PART quand on appuie sur « lancer ». C'etait tout le probleme cote tableau de
+    # bord : la ligne arrivait nue dans la conversation, et il fallait deviner.
+    dire('s += "\\n\\nPourquoi : "' in page and 'Effet attendu : ' in page,
+         "et ce qu'on envoie porte le pourquoi et l'effet : le développement n'a plus "
+         "à deviner de quoi la ligne parle")
+    dire("↑ lancer" in page, "le geste se dit « lancer » — c'est ce qu'il fait")
+
+    # Le parcours entier, du texte d'une reponse a ce qui reste affiche.
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            reponse = (
+                "C'est fait, 2818 vertes, poussé en v1.45.5.\n\n"
+                "Il faudrait maintenant borner l'attente de la liaison à trois secondes.\n\n"
+                "À noter : le connecteur n'expose pas HandleMatrixPollEnd.")
+            lignes = propositions.extraire(reponse)
+            neuves = propositions.enregistrer(lignes, session="ici", reponse=reponse)
+            dire(len(neuves) >= 1, f"l'extraction retient {len(neuves)} ligne(s)")
+            # Le tri : la premiere est une correction, la seconde un constat.
+            propositions.preciser(neuves[0]["cle"], {
+                "genre": "correction", "texte": "Borner l'attente de la liaison à 3 s.",
+                "pourquoi": "au retour sur la page la socket met un dixième de seconde "
+                            "à revenir, et l'appui arrive avant : le micro refuse.",
+                "effet": "le micro répond du premier coup quand je reviens sur la page."})
+            for p in neuves[1:]:
+                propositions.sans_tache(p["cle"])
+
+            liste = propositions.ouvertes(session="ici")
+            dire(len(liste) == 1, "il ne reste que ce qui se lance")
+            une = liste[0]
+            dire(une["genre"] in ("correction", "fonctionnalite"),
+                 "elle dit si c'est une correction ou une nouveauté")
+            dire(une["pourquoi"] and une["effet"],
+                 "elle dit pourquoi elle existe et ce qu'elle change")
+            dire(une.get("contexte"), "et le passage d'où elle vient reste à un doigt")
         finally:
             propositions.FICHIER = ancien
 
@@ -847,6 +1102,11 @@ async def principal():
     await le_serveur_sert_la_liste_et_la_tranche()
     l_agent_note_et_solde_sans_jamais_tomber()
     l_agent_garde_la_question_qu_on_n_a_pas_honoree()
+    une_ligne_est_une_fiche_ou_n_est_pas_une_tache()
+    une_fiche_s_ecrit_sans_changer_d_identite()
+    ce_qui_n_etait_pas_une_tache_quitte_la_liste_sans_revenir()
+    await l_agent_fiche_ce_qu_il_a_retenu()
+    je_lis_la_liste_et_je_sais_quoi_en_faire()
     la_page_surligne_ce_que_le_registre_retient()
     l_amorce_relit_l_historique_une_seule_fois()
     l_amorce_se_plafonne()

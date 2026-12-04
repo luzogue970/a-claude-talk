@@ -390,31 +390,78 @@ def tranchees(limite: int = TRANCHEES_VUES, session: str = "") -> list[dict]:
     return faits[:max(0, limite)]
 
 
-def reformuler(cle: str, enonce: str) -> bool:
-    """Remplacer le texte affiche par l'ENONCE de la tache, et garder l'original.
+# Les deux genres d'une ligne, et il n'y en a que deux. « Je veux vraiment qu'il y ait des
+# fonctionnalites qui soient proposees... et la j'ai l'impression que c'est pas clairement
+# des fonctionnalites proposees ou des corrections proposees. » Le registre les ecrit sous
+# ces deux cles exactes : la page et le tableau de bord lisent le meme fichier, et un mot
+# traduit d'un cote serait un mot que l'autre ne reconnait pas.
+FONCTIONNALITE = "fonctionnalite"
+CORRECTION = "correction"
+
+# L'etat de ce qui n'etait pas une tache. Pas « ecartee » : ecarter est un GESTE, celui de
+# Mathieu, et le relire dans « deja tranche » doit vouloir dire « j'ai dit non ». Pas
+# supprime non plus — la cle reste dans le fichier, et c'est elle qui empeche la phrase de
+# revenir au tour suivant quand le bilan la repete mot pour mot.
+SANS_TACHE = "sans_tache"
+
+
+def preciser(cle: str, fiche: dict) -> bool:
+    """Ecrire la FICHE d'une proposition : son genre, son titre, pourquoi, et ce que ça change.
 
     La cle ne bouge PAS : elle est le hachage de la phrase d'origine, et c'est elle qui
     empeche la meme proposition de s'empiler quand le bilan du tour suivant la repete mot
-    pour mot. La recalculer sur l'enonce ferait revenir, sous un autre nom, ce qu'on vient
+    pour mot. La recalculer sur le titre ferait revenir, sous un autre nom, ce qu'on vient
     d'ecarter — et une reecriture n'est pas deterministe, donc deux fois la meme phrase
     donneraient deux cles.
 
     L'original part dans `source` : c'est lui que `resoudre` reconnait quand on redemande
     la chose avec les mots de la reponse d'origine.
+
+    Chaque champ est pose SEULEMENT s'il vaut quelque chose. Une fiche partielle — un
+    titre sans pourquoi, parce que le modele n'a pas tenu la forme — ne doit pas effacer ce
+    qui etait deja la.
     """
-    enonce = (enonce or "").strip()
-    if not enonce:
+    if not isinstance(fiche, dict):
         return False
     tout = _lire()
     touche = False
     for p in tout:
-        if p.get("cle") == cle and p.get("texte") != enonce:
+        if p.get("cle") != cle:
+            continue
+        titre = (fiche.get("texte") or "").strip()
+        if titre and p.get("texte") != titre:
             p.setdefault("source", p.get("texte", ""))
-            p["texte"] = enonce
+            p["texte"] = titre
             touche = True
+        for champ in ("genre", "pourquoi", "effet"):
+            valeur = (fiche.get(champ) or "").strip()
+            if valeur and p.get(champ) != valeur:
+                p[champ] = valeur
+                touche = True
     if touche:
         _ecrire(tout)
     return touche
+
+
+def reformuler(cle: str, enonce: str) -> bool:
+    """Remplacer le seul texte affiche. Un `preciser` qui ne porte que le titre."""
+    enonce = (enonce or "").strip()
+    return preciser(cle, {"texte": enonce}) if enonce else False
+
+
+def sans_tache(cle: str) -> bool:
+    """Sortir de la liste une phrase qui n'etait pas une tache — sans l'oublier.
+
+    Le tri qui manquait. L'extraction attrape une TOURNURE (« il faudrait », « on
+    pourrait ») ; elle ne sait pas distinguer une chose a faire d'un constat, d'une
+    information, ou d'une question qui n'appelle aucun travail. Trois lignes sur quatre du
+    registre reel etaient dans ce cas, et c'est ce qui faisait fermer la liste : « je ne
+    sais meme pas ce que ça ferait en envoyant le dev ».
+
+    Elle disparait de la liste ET de « deja tranche » : la relire n'apprendrait rien, et la
+    place sous le trait est celle des decisions qu'on peut vouloir reprendre.
+    """
+    return marquer(cle, SANS_TACHE)
 
 
 def marquer(cle: str, etat: str) -> bool:

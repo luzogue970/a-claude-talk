@@ -308,35 +308,79 @@ async def titrer(question: str, reponse: str) -> str:
     return _nettoyer_titre("".join(morceaux))
 
 
-# Ce qu'une ligne de la liste doit dire : LA TACHE, pas la facon dont la reponse l'a
-# racontee. Le decapage par expression reguliere (`propositions.sans_cadre`) ote l'amorce,
-# et ca ne suffit pas : « Ce que je ferais ensuite : l'écran Cartes garde trois rangées de
-# filtres, une vingtaine de taxons, et rien pour chercher » devient une DESCRIPTION, pas un
-# geste. Lue trois jours plus tard, elle ne dit toujours pas ce qu'il y a a faire.
+# Ce qu'une ligne de la liste doit dire, et c'est plus qu'un titre. Mesure du 4 decembre
+# 2026 sur les 44 entrees reelles du registre : « soit ce n'est pas vraiment des choses qui
+# restent a faire, soit c'est mal dit — un manque d'informations ET de pertinence ». Trois
+# sur quatre etaient dans un de ces deux cas : « Clore un sondage — aucun connecteur
+# n'expose HandleMatrixPollEnd » est un constat, pas une tache ; « Preparer insnap a
+# redemarrer des que le noeud revient en ligne » ne dit pas de quoi il s'agit ; « Deployer
+# le tableau en v1.8.0 en touchant Mettre a jour » etait deja fait le lendemain.
 #
-# Un appel de modele, donc — et il est bon marche la ou celui de `question_en_plan` ne
-# l'etait pas : UN seul par tour, pour toutes les propositions retenues ensemble, et
-# seulement les tours ou quelque chose a ete retenu. La plupart n'en retiennent aucune.
-# En tache de fond, comme le titre : la ligne existe deja dans le registre avec son texte
-# d'origine, la reecriture ne fait que l'ameliorer, et rien ne l'attend.
-MAX_ENONCES = 6
+# Une ligne de cette liste existe pour qu'on decide, d'un doigt, d'y envoyer le
+# developpement. Decider demande trois choses, et le titre n'en est qu'une :
+#
+#   - DE QUOI il s'agit — une nouveaute ou une correction, dite a l'imperatif ;
+#   - POURQUOI — le defaut observe, le manque. Sans lui, la ligne relue trois semaines
+#     plus tard ne dit plus si elle vaut encore quelque chose ;
+#   - CE QUE CA CHANGE pour celui qui tient le telephone. C'est la reponse exacte a
+#     « qu'est-ce que je fais en envoyant le dev la-dessus ? ».
+#
+# Et le quatrieme cas, celui qui compte le plus : RIEN. Une phrase qui constate, qui
+# informe, ou qui demande un avis sans qu'aucun travail ne s'ensuive n'a pas sa place dans
+# une liste de taches. L'extraction par expression reguliere ne peut pas faire ce tri —
+# elle attrape une TOURNURE, pas une intention — et c'est elle qui remplissait la liste de
+# bruit. Un modele le peut, en voyant le compte rendu entier.
+#
+# Le meme appel qu'avant, au meme prix : UN par tour, sur Haiku, en tache de fond, et
+# seulement les tours ou quelque chose a ete retenu. La ligne existe deja dans le registre
+# avec son texte d'origine ; la fiche ne fait que l'ameliorer, et rien ne l'attend.
+MAX_FICHES = 6
+
+# Combien de la reponse on montre au modele. La FIN, pas le debut : c'est le bilan qui
+# propose, et une reponse de developpement commence par ce qu'on vient de faire. Il en faut
+# assez pour que « pourquoi » soit TIRE du compte rendu au lieu d'etre invente.
+REPONSE_VUE = 6000
+
+# Ce que le modele ecrit, et ce qu'on en garde. Deux mots pour la meme idee cote modele —
+# il ecrit en français et on ne va pas lui imposer un identifiant — une seule cle cote
+# registre, parce que la page et le tableau de bord s'accordent dessus.
+GENRES = {
+    "nouveauté": "fonctionnalite", "nouveaute": "fonctionnalite",
+    "fonctionnalité": "fonctionnalite", "fonctionnalite": "fonctionnalite",
+    "feature": "fonctionnalite", "évolution": "fonctionnalite", "evolution": "fonctionnalite",
+    "correction": "correction", "corriger": "correction", "fix": "correction",
+    "bug": "correction", "défaut": "correction", "defaut": "correction",
+}
+
+_RIEN = re.compile(r"^(rien|aucune?|non|néant|neant)\b", re.I)
+
+# Des bornes, parce qu'un champ sans borne finit par etre un paragraphe, et qu'un paragraphe
+# dans une carte de telephone chasse les deux boutons sous la ligne de flottaison.
+TITRE_MAX = 160
+PHRASE_MAX = 240
 
 
-async def enoncer(textes: list[str]) -> list[str]:
-    """Reecrire ces phrases en enonces de tache. Autant de lignes que d'entrees, ou [].
+async def qualifier(reponse: str, textes: list[str]) -> list[dict]:
+    """De chaque phrase retenue, faire une FICHE — ou dire que ce n'en est pas une.
 
-    Le contrat est strict et le repli est total : si le modele ne rend pas EXACTEMENT le
-    meme nombre de lignes, on ne garde rien. Reattribuer des lignes a la louche ferait
-    porter a une proposition le texte d'une autre — une ligne fausse dans une liste de
+    Rend autant de fiches que d'entrees, dans l'ordre, ou [] si le modele n'a pas tenu le
+    compte. Chaque fiche est soit ``{"rien": True}`` — la ligne sort de la liste —, soit
+    ``{"genre", "texte", "pourquoi", "effet"}``. Une ligne rendue sans separateur ne garde
+    que son ``texte`` : c'est exactement l'ancien comportement, et c'est un repli honnete.
+
+    Le repli total est celui d'avant, pour la meme raison : si le modele ne rend pas
+    EXACTEMENT le meme nombre de lignes, on ne garde rien. Reattribuer a la louche ferait
+    porter a une proposition la fiche d'une autre — une ligne fausse dans une liste de
     taches coute infiniment plus cher qu'une ligne mal tournee.
 
-    Client jetable, meme raison que `titrer` : la session du porte-parole garde l'historique
-    des reformulations a l'oral, et y glisser ce travail la pollue pour tous les tours
-    suivants.
+    Client jetable, meme raison que `titrer` : la session du porte-parole garde
+    l'historique des reformulations a l'oral, et y glisser ce travail la pollue pour tous
+    les tours suivants.
     """
-    textes = [t.strip() for t in (textes or []) if t and t.strip()][:MAX_ENONCES]
+    textes = [t.strip() for t in (textes or []) if t and t.strip()][:MAX_FICHES]
     if not textes:
         return []
+    compte_rendu = (reponse or "").strip()[-REPONSE_VUE:]
     client = ClaudeSDKClient(ClaudeAgentOptions(
         model=config.SPEAKER_MODEL,
         cli_path=config.claude_binary(),
@@ -344,39 +388,92 @@ async def enoncer(textes: list[str]) -> list[str]:
         allowed_tools=[],
         thinking=ThinkingConfigDisabled(type="disabled"),
         system_prompt=(
-            "Tu transformes des phrases tirees d'un compte rendu de developpement en "
-            "ENONCES DE TACHE, en français.\n"
-            "Pour chaque ligne numerotee qu'on te donne, rends une ligne numerotee : la "
-            "fonctionnalite a construire ou le defaut a corriger, dit a l'imperatif, "
-            "comme on l'ecrirait sur une carte a faire.\n"
-            "Une phrase, deux au maximum, et seulement si la seconde porte une "
-            "information que la premiere perdrait.\n"
-            "JETTE tout le cadre narratif : « ce que je ferais ensuite », « ce qui "
-            "reste », « je propose de », « dis-moi si tu veux que », « on pourrait ». "
-            "Ne dis pas ce que tu as fait ni ce que tu ferais : dis la CHOSE A FAIRE.\n"
-            "Garde les noms propres, les noms de fichiers et les chiffres tels quels : "
-            "c'est par eux qu'on reconnait de quoi il s'agit trois jours plus tard.\n"
-            "Si une ligne ne contient aucune tache identifiable, rends-la telle quelle.\n"
-            "Reponds par les lignes numerotees seules, rien avant, rien apres."),
+            "Tu tries des phrases tirees d'un compte rendu de developpement. Chacune est "
+            "peut-etre une tache qu'on pourrait lancer plus tard, peut-etre pas.\n"
+            "Pour chaque ligne numerotee, rends UNE ligne numerotee, et rien d'autre.\n\n"
+            "Si la phrase propose quelque chose qu'un developpeur pourrait FAIRE :\n"
+            "N. genre | titre | pourquoi | effet\n"
+            "— genre : « nouveauté » si ça ajoute ce qui n'existe pas encore, "
+            "« correction » si ça repare ou regle ce qui existe deja.\n"
+            "— titre : la chose a faire, a l'imperatif, une phrase de moins de quinze "
+            "mots. Jette tout le cadre narratif (« ce que je ferais ensuite », « il "
+            "reste », « on pourrait », « dis-moi si »). Garde les noms de fichiers, les "
+            "noms propres et les chiffres tels quels : c'est par eux qu'on reconnait de "
+            "quoi il s'agit trois semaines plus tard.\n"
+            "— pourquoi : ce qui la motive, en une phrase — le defaut observe, le manque, "
+            "ce qui se passe aujourd'hui sans elle.\n"
+            "— effet : ce qui change pour la personne qui UTILISE l'application une fois "
+            "que c'est fait, en une phrase, au present.\n\n"
+            "Sinon :\n"
+            "N. rien\n"
+            "« rien » des que la phrase constate, informe, raconte ce qui vient d'etre "
+            "fait, annonce une chose deja faite, ou pose une question qui n'appelle aucun "
+            "travail. Dans le doute, « rien » : une liste courte et juste vaut mieux "
+            "qu'une liste longue ou l'on ne sait pas quoi lancer.\n\n"
+            "Le compte rendu entier t'est donne d'abord. Tire-en le pourquoi et l'effet ; "
+            "n'invente rien qui n'y soit pas. Reponds en français, par les lignes "
+            "numerotees seules, rien avant, rien apres."),
     ))
     morceaux: list[str] = []
     try:
         await client.connect()
-        await client.query("\n".join(f"{i}. {t}" for i, t in enumerate(textes, 1)))
+        await client.query(
+            "=== le compte rendu ===\n" + compte_rendu + "\n\n=== les phrases ===\n"
+            + "\n".join(f"{i}. {t}" for i, t in enumerate(textes, 1)))
         async for message in client.receive_response():
             for bloc in getattr(message, "content", []) or []:
                 texte = getattr(bloc, "text", None)
                 if texte:
                     morceaux.append(texte)
     except Exception:
-        log.debug("enonces impossibles", exc_info=True)
+        log.debug("fiches impossibles", exc_info=True)
         return []
     finally:
         try:
             await client.disconnect()
         except Exception:
             pass
-    return _lignes_numerotees("".join(morceaux), len(textes))
+    return fiches_de("".join(morceaux), len(textes))
+
+
+def _nu(bout: str, plafond: int) -> str:
+    """Un champ du modele, debarrasse de ses guillemets et borne."""
+    net = (bout or "").strip().strip("«»\"'").strip()
+    if len(net) > plafond:
+        net = net[:plafond].rsplit(" ", 1)[0] + "…"
+    return net
+
+
+def fiches_de(brut: str, combien: int) -> list[dict]:
+    """Lire les `combien` fiches de cette reponse, dans l'ordre, ou [].
+
+    Le separateur est une barre verticale plutot que du JSON : un modele leger la tient
+    mieux qu'une accolade, et surtout le NUMERO reste le seul lien entre une ligne et son
+    entree — c'est lui qui empeche une fiche de se poser sur la mauvaise proposition.
+    """
+    lignes = _lignes_numerotees(brut, combien)
+    if not lignes:
+        return []
+    fiches: list[dict] = []
+    for ligne in lignes:
+        bouts = [b.strip() for b in ligne.split("|")]
+        if len(bouts) <= 2 and _RIEN.match(bouts[0] or ""):
+            fiches.append({"rien": True})
+            continue
+        if len(bouts) < 4:
+            # Une phrase nue : le modele n'a pas tenu la forme, mais il a quand meme
+            # reformule. On garde le titre — c'est ce que faisait la version d'avant.
+            fiches.append({"texte": _nu(ligne, TITRE_MAX)})
+            continue
+        genre = GENRES.get(bouts[0].lower().strip(" .:-«»"), "")
+        titre = _nu(bouts[1], TITRE_MAX)
+        if not genre or not titre:
+            fiches.append({"texte": titre or _nu(ligne, TITRE_MAX)})
+            continue
+        fiches.append({"genre": genre, "texte": titre,
+                       "pourquoi": _nu(bouts[2], PHRASE_MAX),
+                       "effet": _nu(bouts[3], PHRASE_MAX)})
+    return fiches
 
 
 _NUMERO = re.compile(r"^\s*(\d+)\s*[.)\-–—:]\s*(.+)$")

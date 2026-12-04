@@ -1069,16 +1069,21 @@ class Voix(Agent):
             self._voir("propositions", combien=len(neuves),
                        total=propositions.compter(),
                        textes=[p["texte"] for p in neuves])
-            self._enoncer_plus_tard(neuves)
+            self._ficher_plus_tard(neuves, texte)
 
-    def _enoncer_plus_tard(self, neuves: list[dict]) -> None:
-        """Faire dire a chaque ligne retenue CE QU'IL Y A A FAIRE, en arriere-plan.
+    def _ficher_plus_tard(self, neuves: list[dict], reponse: str = "") -> None:
+        """Faire de chaque ligne retenue une FICHE, en arriere-plan.
 
-        « Qu'on n'ait pas des informations du méta-discours : pour moi, directement la
-        fonctionnalité. » Le decapage par expression reguliere ote l'amorce ; il ne peut
-        pas transformer une description en geste. Un modele le peut, et il est deja
-        enregistre : la ligne existe avec son texte d'origine, la reecriture ne fait que
-        l'ameliorer, et personne ne l'attend.
+        « Je veux vraiment qu'en voyant le truc, je sache de quoi parle le sujet,
+        qu'est-ce que je fais en envoyant le dev la-dessus. » Le decapage par expression
+        reguliere ote l'amorce ; il ne peut ni dire si c'est une nouveaute ou une
+        correction, ni dire pourquoi, ni dire ce que ça change — et il ne peut surtout pas
+        reconnaitre qu'une phrase n'etait pas une tache du tout. Un modele le peut, en
+        voyant le compte rendu entier.
+
+        La REPONSE part avec : sans elle, le modele juge une phrase hors de son paragraphe,
+        et c'est exactement ce qui produisait « Clore un sondage — aucun connecteur
+        n'expose HandleMatrixPollEnd ».
 
         Hors boucle — les tests unitaires appellent ces methodes a nu — on ne tente rien :
         le texte d'origine fait foi, et c'est exactement le repli prevu.
@@ -1089,21 +1094,34 @@ class Voix(Agent):
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        asyncio.create_task(self._enoncer(neuves))
+        asyncio.create_task(self._ficher(neuves, reponse))
 
-    async def _enoncer(self, neuves: list[dict]) -> None:
+    async def _ficher(self, neuves: list[dict], reponse: str = "") -> None:
         try:
-            from porte_parole import enoncer
-            lignes = await enoncer([p["texte"] for p in neuves])
-            for p, ligne in zip(neuves, lignes):
-                propositions.reformuler(p["cle"], ligne)
+            from porte_parole import qualifier
+            fiches = await qualifier(reponse, [p["texte"] for p in neuves])
         except Exception:
-            log.debug("énoncés indisponibles", exc_info=True)
+            log.debug("fiches indisponibles", exc_info=True)
             return
-        if lignes:
-            # La page relit sa liste : les lignes qu'elle affiche viennent de changer de
-            # texte, et rien d'autre ne le lui dirait.
-            self._voir("propositions", total=propositions.compter())
+        if not fiches:
+            return
+        sorties = 0
+        for p, fiche in zip(neuves, fiches):
+            try:
+                if fiche.get("rien"):
+                    # Ce n'etait pas une tache. Elle sort de la liste sans passer par
+                    # « ecarte » : ecarter est le geste de Mathieu, et le confondre avec
+                    # un tri automatique lui ferait relire, sous « deja tranche », des
+                    # decisions qu'il n'a jamais prises.
+                    propositions.sans_tache(p["cle"])
+                    sorties += 1
+                else:
+                    propositions.preciser(p["cle"], fiche)
+            except Exception:
+                log.debug("fiche non ecrite", exc_info=True)
+        # La page relit sa liste : les lignes qu'elle affiche viennent de changer de texte,
+        # certaines ont disparu, et rien d'autre ne le lui dirait.
+        self._voir("propositions", total=propositions.compter(), triees=sorties)
 
     def _garder_question(self, question: str | None, reponse: str) -> None:
         """Une question laissee sans reponse ne se perd pas : elle rejoint la liste.
@@ -1142,7 +1160,14 @@ class Voix(Agent):
             self._voir("propositions", combien=len(neuves), sorte="question",
                        total=propositions.compter(),
                        textes=[p["texte"] for p in neuves])
-            self._enoncer_plus_tard(neuves)
+            # Et PAS de fiche. Une question se garde telle qu'elle a ete posee, pour deux
+            # raisons qui vont dans le meme sens. Le tri d'abord : le modele repond « rien »
+            # a une question — c'en est une, elle ne decrit aucun travail — et elle
+            # quitterait la liste, c'est-a-dire exactement le defaut que garder la question
+            # existe pour corriger. Le titre ensuite : « repondre » remet la question
+            # CITEE dans la barre, et un « oui » tout nu trois jours apres n'a de sens que
+            # si c'est bien la question qu'on relit. La reecrire a l'imperatif — ce que
+            # faisait la version d'avant — rendait les deux faux d'un coup.
 
     def _solder_propositions(self, texte: str) -> None:
         """Fermer celles que ce message vient de demander.

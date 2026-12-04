@@ -4725,7 +4725,10 @@ async function testerPropositions() {
   dessinerProps();
   dire(/monte la version maintenant/.test(panneau.innerHTML),
        'une question laissee sans reponse arrive dans la meme liste que les propositions');
-  dire(/class="marq"/.test(panneau.innerHTML),
+  // Le « ? » en tete de ligne disait qu'elle etait a part, sans dire de quoi il s'agit.
+  // Depuis la 1.46.0 chaque ligne porte son genre EN TOUTES LETTRES au-dessus du titre :
+  // « question » se lit avant la phrase, comme « nouveaute » et « correction ».
+  dire(/class="g qu">question</.test(panneau.innerHTML),
        'marquee comme telle : y repondre et faire une chose ne sont pas le meme geste');
   dire(boutons('faire').length === 0,
        'et « faire » disparait : renvoyer sa question a celui qui l a posee n a aucun sens');

@@ -505,7 +505,15 @@ setTimeout(async () => {
         + "des ce soir si on lui donnait son creneau.",
     }, {
       cle: "p1", projet: "home-sweet-home", quand: Date.now() / 1000 - 7200,
+      genre: "fonctionnalite",
       texte: "Poser une prise Zigbee en amont de la lampe du couloir.",
+      // Les deux phrases ajoutees en 1.46.0, dans leur cas le plus long : ce sont elles
+      // qui poussent les boutons vers le bas, et sur un telephone ce qui passe sous la
+      // ligne de flottaison n est pas presse.
+      pourquoi: "la lampe du couloir ne repond plus a la commande depuis la passerelle, "
+        + "et rien ne dit si c est l ampoule ou le pont qui ne suit plus.",
+      effet: "la lampe s allume et s eteint depuis le telephone, et on sait laquelle des "
+        + "deux pieces etait en cause.",
     }];
     propsFaites = [{ cle: "f1", etat: "ecartee", projet: "home-sweet-home",
                      texte: "Colorer les propositions du flux.",
@@ -549,6 +557,12 @@ setTimeout(async () => {
       quoi: mesure(pan.querySelector(".quoi")),
       ctx: mesure(pan.querySelector(".ctx")),
       meta: mesure(pan.querySelector(".meta")),
+      // La fiche : la pastille du genre, puis les deux phrases. Jamais mesurees — elles
+      // n existent que dans un panneau ouvert, sur une ligne qui a ete triee.
+      g: mesure(pan.querySelector(".g")),
+      pq: mesure(pan.querySelector(".pq")),
+      ef: mesure(pan.querySelector(".ef")),
+      genres: [...pan.querySelectorAll(".g")].map(x => (x.textContent || "").trim()),
       actes: actes.map(x => {
         const b = x.getBoundingClientRect();
         return { w: Math.round(b.width), h: Math.round(b.height),
@@ -1172,6 +1186,24 @@ if (rt.replie && rt.replie.deploie) {
       dire(b.meta.lignes <= 2,
            `la ligne de dessous ne se replie pas en escalier (${b.meta.lignes} lignes)`);
     }
+    // La fiche, a 390 px. « Je veux vraiment qu en voyant le truc, je sache de quoi parle
+    // le sujet, qu est-ce que je fais en envoyant le dev la-dessus » : ces deux phrases
+    // sont la reponse, et elles ne valent que si elles se LISENT dans la main.
+    for (const [quoi, m] of [["le pourquoi", b.pq], ["l effet attendu", b.ef]]) {
+      if (!m) { dire(false, `${quoi} : absent de la carte`); continue; }
+      dire(m.px >= 13, `${quoi} se lit dans la main (${m.px} px, 13 minimum)`);
+      dire(m.w >= b.w * 0.75,
+           `et prend la largeur de la carte (${m.w} px sur ${b.w})`);
+      dire(m.lignes <= 5, `sans tomber en colonne (${m.lignes} lignes)`);
+    }
+    if (b.g) {
+      dire(b.g.px >= 11, `la pastille du genre reste lisible (${b.g.px} px)`);
+      dire(b.g.lignes === 1, `et tient sur une ligne (${b.g.lignes})`);
+    } else {
+      dire(false, "la pastille du genre est absente de la carte");
+    }
+    dire((b.genres || []).join(" ").includes("nouveauté"),
+         `une ligne triee dit ce qu elle est, avant son titre (${(b.genres || []).join(", ")})`);
     for (const x of b.actes || []) {
       dire(x.h >= 40, `« ${x.mot} » se presse au doigt (${x.h} px de haut)`);
       dire(!x.coupe && x.lignes === 1,

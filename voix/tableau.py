@@ -1624,7 +1624,26 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
    13 lignes, pendant que la ligne voisine, elle, en faisait 404. Deux classes d'une lettre
    dans deux coins de la page finissent toujours par se rencontrer. */
 #choix-prop .p.att{border-left-color:#7aa2d8aa}
-#choix-prop .marq{color:#8ab4e8;font-weight:700;margin-right:6px}
+#choix-prop .p.cr{border-left-color:#7aa2d8aa}
+#choix-prop .p.nf{border-left-color:#6fbf8aaa}
+/* De quoi il s'agit, AU-DESSUS de la ligne et pas dedans. Une pastille lue avant le titre
+   dit en un mot s'il s'agit d'ajouter ou de reparer — « j'ai l'impression que c'est pas
+   clairement des fonctionnalites proposees ou des corrections proposees ». Le bord gauche
+   de la carte porte la meme couleur : sur telephone, on balaie la colonne des bords bien
+   avant de lire les mots. */
+#choix-prop .tete{display:flex;gap:7px;align-items:baseline;flex-wrap:wrap;margin-bottom:3px}
+#choix-prop .g{font-size:10px;letter-spacing:.05em;text-transform:uppercase;font-weight:700;
+  padding:2px 6px;border-radius:4px;white-space:nowrap}
+#choix-prop .g.nf{color:#9fe0ad;background:#6fbf8a1f;border:1px solid #6fbf8a3d}
+#choix-prop .g.cr{color:#9cc3f0;background:#7aa2d81f;border:1px solid #7aa2d83d}
+#choix-prop .g.qu{color:#e0c48a;background:#d8a6571f;border:1px solid #d8a6573d}
+#choix-prop .ou{color:#5a636e}
+/* Pourquoi, puis ce que ça change. Les deux phrases qui manquaient : sans elles une ligne
+   relue trois semaines apres ne dit ni si elle vaut encore quelque chose, ni ce qu'on
+   gagne a l'envoyer. Elles sont plus petites que le titre et plus grandes que la meta :
+   on les lit en second, jamais en premier, mais on les lit. */
+#choix-prop .pq{color:#8a949f;line-height:1.5;margin-top:4px}
+#choix-prop .ef{color:#9fb8a6;line-height:1.5;margin-top:3px}
 #choix-prop .meta{color:#5a636e;margin-top:4px;display:flex;gap:8px;align-items:center;
   flex-wrap:wrap}
 /* Le passage d'ou la ligne vient. Replie par defaut : la liste se lit d'un coup d'oeil, et
@@ -2648,6 +2667,11 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      lire. */
   #choix-prop { width: calc(100vw - 16px); max-height: min(72vh, 620px); padding: 11px 12px; }
   #choix-prop .quoi { font-size: 14px; line-height: 1.5; }
+  /* 13 px, le plancher de ce qui se lit dans la main. Le titre reste a 14 : c'est lui
+     qu'on balaie, les deux autres se lisent quand on s'arrete sur une ligne. */
+  #choix-prop .pq, #choix-prop .ef { font-size: 13px; line-height: 1.55; }
+  #choix-prop .g { font-size: 11px; padding: 3px 7px; }
+  #choix-prop .ou { font-size: 12.5px; }
   #choix-prop .ctx { font-size: 13px; line-height: 1.6; max-height: 46vh; padding: 9px 11px; }
   #choix-prop .meta, #choix-prop .ctxb { font-size: 12.5px; }
   #choix-prop .actes button { font-size: 13px; min-height: 44px; }
@@ -6269,54 +6293,74 @@ function dessinerProps() {
   if (!b) return;
   let html = "";
   if (!props.length) {
-    html += '<div class="vide">Rien en attente dans cette conversation. Tout ce qui y a '
-      + 'été proposé, et toute question restée sans réponse, a été traité ou écarté.</div>';
+    html += '<div class="vide">Rien de proposé dans cette conversation. Les '
+      + 'nouveautés et les corrections qui sortent d\'une réponse arrivent ici : '
+      + 'rien à lancer pour l\'instant.</div>';
   }
   for (const p of props) {
     const ou = quandProp(p, false);
     // Une QUESTION restee sans reponse arrive ici par le meme chemin qu'une proposition,
     // et elle ne se traite pas pareil : « faire » n'a aucun sens — on n'envoie pas sa
     // propre question a celui qui l'a posee. Les deux gestes sont y répondre, ou dire
-    // qu'elle n'appelle plus de réponse.
+    // qu'elle n'appelle plus de réponse. Depuis la 1.46.0 le tri en amont n'en garde
+    // plus que si elle porte un travail ; celles du registre d'avant restent lisibles.
     const q = p.genre === "question";
+    // De quoi il s'agit, en un mot, AVANT de lire la ligne. « J'ai l'impression que c'est
+    // pas clairement des fonctionnalités proposées ou des corrections proposées. » Les
+    // lignes qui n'ont pas encore ete triees — celles du registre d'avant, et celles de la
+    // seconde qui separe l'enregistrement de la fiche — n'en portent aucune et restent
+    // affichees telles quelles : une pastille vide vaudrait moins que pas de pastille.
+    const G = { fonctionnalite: ["nouveauté", "nf"], correction: ["correction", "cr"],
+                question: ["question", "qu"] };
+    const g = G[p.genre || ""] || null;
     // Le passage d'ou la ligne vient, replie. Ce qui manquait : une tache nue est claire
     // le jour ou on l'ecrit et opaque trois semaines apres, et la conversation d'origine
-    // etait alors le seul endroit ou aller chercher POURQUOI.
+    // etait alors le seul endroit ou aller chercher POURQUOI. Depuis la 1.46.0 le pourquoi
+    // est sur la carte ; le contexte reste, pour la fois ou il ne suffit pas.
     const ouvert = ctxOuverts.has(p.cle);
-    html += '<div class="p' + (q ? " att" : "") + '" data-cle="' + ech(p.cle) + '">'
-      + '<div class="quoi">' + (q ? '<span class="marq">?</span>' : "") + ech(p.texte) + "</div>"
-      + (ou || p.contexte
-         ? '<div class="meta">' + (ou ? "<span>" + ech(ou) + "</span>" : "")
-           + (p.contexte
-              ? '<button type="button" class="ctxb" data-a="contexte" data-cle="'
-                + ech(p.cle) + '" title="'
-                + (ouvert ? "replier" : "le passage de la réponse d\'où elle vient")
-                + '">' + (ouvert ? "⌃ masquer" : "⌄ contexte") + "</button>"
-              : "")
+    html += '<div class="p' + (q ? " att" : "") + (g ? " " + g[1] : "")
+      + '" data-cle="' + ech(p.cle) + '">'
+      + (g || ou
+         ? '<div class="tete">'
+           + (g ? '<span class="g ' + g[1] + '">' + g[0] + "</span>" : "")
+           + (ou ? '<span class="ou">' + ech(ou) + "</span>" : "")
            + "</div>"
+         : "")
+      + '<div class="quoi">' + ech(p.texte) + "</div>"
+      // Pourquoi, puis ce que ça change. Dans cet ordre : le defaut d'abord — c'est lui
+      // qui dit si la ligne vaut encore quelque chose trois semaines apres — et le gain
+      // ensuite, qui est la reponse a « qu'est-ce que je fais en envoyant le dev ».
+      + (p.pourquoi ? '<div class="pq">' + ech(p.pourquoi) + "</div>" : "")
+      + (p.effet ? '<div class="ef">→ ' + ech(p.effet) + "</div>" : "")
+      + (p.contexte
+         ? '<div class="meta"><button type="button" class="ctxb" data-a="contexte" '
+           + 'data-cle="' + ech(p.cle) + '" title="'
+           + (ouvert ? "replier" : "le passage de la réponse d\'où elle vient")
+           + '">' + (ouvert ? "⌃ masquer le passage" : "⌄ le passage d\'où ça vient")
+           + "</button></div>"
          : "")
       + (ouvert && p.contexte ? '<div class="ctx">' + ech(p.contexte) + "</div>" : "")
       + '<div class="actes">'
       // La cle est portee par CHAQUE bouton, pas seulement par la carte : remonter au
       // parent suppose un arbre, et le talon des tests n'en a pas — mais surtout, un
       // bouton qui porte lui-meme ce sur quoi il agit ne peut pas se tromper de ligne.
-      + (q ? "" : acte(p.cle, "faire", "faire", "↑ faire",
-                       "l\'envoyer comme demande, telle quelle"))
+      + (q ? "" : acte(p.cle, "faire", "faire", "↑ lancer",
+                       "l\'envoyer maintenant, avec son pourquoi et son effet attendu"))
       + acte(p.cle, "modifier", "modifier", q ? "✎ répondre" : "✎ modifier",
              q ? "y répondre maintenant : la question part dans la barre"
-               : "la mettre dans la barre pour la compléter")
+               : "la mettre dans la barre pour la compléter avant de l\'envoyer")
       + acte(p.cle, "ecarter", "ecarter", "✕ écarter",
              q ? "elle n\'appelle plus de réponse — la sortir de la liste"
                : "elle ne se fera pas — la sortir de la liste")
       + "</div></div>";
   }
   if (props.length) {
-    html += '<div class="pied">Une proposition sort d\'ici dès qu\'elle est demandée — '
-      + 'd\'ici, ou dans n\'importe quelle conversation, en lui redisant ce qu\'elle dit. '
+    html += '<div class="pied"><b>lancer</b> envoie la ligne telle quelle, avec son '
+      + 'pourquoi et son effet attendu — c\'est ce que le développement reçoit. '
       + '<b>modifier</b> la dépose dans la barre : elle partira avec ce que tu ajoutes. '
-      + 'Les lignes marquées <b>?</b> sont des questions auxquelles le message suivant '
-      + 'n\'a pas répondu. Cette liste est celle de <b>cette conversation</b> : chacune a '
-      + 'la sienne.</div>';
+      + 'Une ligne sort aussi d\'ici toute seule dès qu\'on redemande ce qu\'elle dit, '
+      + 'depuis n\'importe quelle conversation. Celle-ci est la liste de <b>cette '
+      + 'conversation</b> : chacune a la sienne.</div>';
   }
   // Ce qui a deja ete tranche, sous un trait. Le bouton etant desormais toujours la, un
   // panneau qui n'ouvre QUE « rien en attente » serait un bouton qu'on cesse d'appuyer.
@@ -6348,8 +6392,15 @@ function dessinerProps() {
 // La phrase qu'on envoie. Elle CITE la proposition mot pour mot, et c'est volontaire a deux
 // titres : Claude retrouve de quoi il s'agit sans avoir a relire la conversation d'origine,
 // et le solde automatique — qui compare les mots — reconnait la proposition dans la demande.
-function demandeProp(texte) {
-  return "Mets en place cette proposition : « " + texte + " »";
+function demandeProp(p) {
+  // Le pourquoi et l'effet partent AVEC. C'est tout l'objet de la fiche : lancee depuis le
+  // tableau de bord, une ligne arrivait nue dans la conversation, et il fallait deviner de
+  // quoi elle parlait avant de pouvoir la faire.
+  const t = typeof p === "string" ? { texte: p } : (p || {});
+  let s = "Mets en place cette proposition : « " + (t.texte || "") + " »";
+  if (t.pourquoi) s += "\n\nPourquoi : " + t.pourquoi;
+  if (t.effet) s += "\nEffet attendu : " + t.effet;
+  return s;
 }
 
 // Pour une question, l'amorce CITE la question et laisse le curseur apres les deux points :
@@ -6391,7 +6442,7 @@ function brancherProps(b) {
         // on change d'avis en écrivant.
         champ.value = p.genre === "question"
           ? reponseProp(p.texte)
-          : demandeProp(p.texte) + " ";
+          : demandeProp(p) + " ";
         b.hidden = true;
         majEnvoyer();
         ajusterHauteur();
@@ -6402,7 +6453,7 @@ function brancherProps(b) {
       await trancherProp(cle, acte === "faire" ? "faite" : "ecartee");
       if (acte === "faire") {
         b.hidden = true;
-        envoyerReponseQuestion(demandeProp(p.texte));
+        envoyerReponseQuestion(demandeProp(p));
       }
     };
   }
