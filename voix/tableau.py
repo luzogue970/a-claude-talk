@@ -80,6 +80,73 @@ ETATS = frozenset({
 })
 
 
+# Combien de taches et de delegues /etat.json nomme. Au-dela, on les compte sans les
+# nommer : ce fichier est relu toutes les cinq secondes, pour chaque conversation ouverte,
+# et il existe precisement pour ne pas couter une page entiere.
+FOND_DETAIL_MAX = 6
+# Ce qu'on garde d'un libelle. « cible » est le premier argument de l'outil — un chemin, mais
+# aussi le resume d'un workflow — et un paragraphe n'a rien a faire dans une sonde.
+FOND_TEXTE_MAX = 160
+
+
+def resume_du_fond(etat: dict) -> dict:
+    """Ce qui tourne encore en arriere-plan, en quelques centaines d'octets.
+
+    Lu dans les deux ETATS que le worker publie deja pour la page : « fond » (les taches
+    lancees en arriere-plan, et pour un workflow ses agents un par un) et « agents » (les
+    delegues du tour en cours). Aucun des deux ne sortait d'ici — donc rien, hors de la page
+    elle-meme, ne pouvait distinguer « le tour est fini » de « le tour a rendu la main en
+    laissant six agents derriere lui ». La carte du tableau affichait « prete », la
+    notification annonçait « c'est fini », et la veille des sessions oisives comptait le
+    silence d'un workflow comme de l'oisivete.
+
+    Deux comptes separes parce que ce ne sont pas deux fois la meme chose : une tache de
+    fond SURVIT au tour, un delegue du premier plan ne vit que pendant. « quoi » dit ce qui
+    tourne, « qui » dit qui travaille — c'etaient les deux questions qu'on ne pouvait pas
+    poser de l'exterieur.
+    """
+    def nombre(x) -> float:
+        try:
+            return round(float(x or 0.0), 1)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def bout(x) -> str:
+        return " ".join(str(x or "").split())[:FOND_TEXTE_MAX]
+
+    taches = [t for t in ((etat.get("fond") or {}).get("taches") or [])
+              if isinstance(t, dict)]
+    delegues = [a for a in ((etat.get("agents") or {}).get("liste") or [])
+                if isinstance(a, dict)]
+
+    def ses_agents(t: dict) -> list:
+        return [a for a in (t.get("agents") or []) if isinstance(a, dict)]
+
+    agents = [a for t in taches for a in ses_agents(t)]
+    debuts = [d for d in (nombre(x.get("depuis")) for x in taches + delegues) if d > 0]
+    return {
+        "taches": len(taches),
+        "delegues": len(delegues),
+        "agents": len(agents),
+        "actifs": sum(1 for a in agents if a.get("etat") == "en cours"),
+        # Le plus ancien des deux, en temps d'horloge : « en arriere-plan · 12 min » se
+        # calcule dessus. Zero quand rien ne tourne, comme « fin » et « debut ».
+        "depuis": min(debuts) if debuts else 0.0,
+        "quoi": [
+            {"nom": bout(t.get("nom")) or "tâche", "cible": bout(t.get("cible")),
+             "depuis": nombre(t.get("depuis")), "agents": len(ses_agents(t)),
+             "actifs": sum(1 for a in ses_agents(t) if a.get("etat") == "en cours")}
+            for t in taches[:FOND_DETAIL_MAX]
+        ],
+        "qui": [
+            {"nom": bout(a.get("nom")) or "agent", "sorte": bout(a.get("sorte")),
+             "fait": bout(a.get("fait")), "depuis": nombre(a.get("depuis")),
+             "fond": bool(a.get("fond"))}
+            for a in delegues[:FOND_DETAIL_MAX]
+        ],
+    }
+
+
 async def _decoder_pcm(chemin: pathlib.Path) -> bytes | None:
     """Ce que le telephone envoie, converti en ce que la chaine de reconnaissance mange.
 
@@ -928,6 +995,13 @@ class Tableau:
                 # change pas de sens a minuit.
                 "quand": float((etat.get("attente_reponse") or {}).get("quand") or 0.0),
             },
+            # Le travail qui continue APRES le tour. Sans ce champ, « travail: false » se
+            # lisait « prête » — alors que le dernier message dit « je lance ça, je te
+            # préviens » et qu'un workflow de six agents tourne encore. Mesure du
+            # 13 octobre 2026 : vingt minutes d'orchestration sur insnap, donnees pour
+            # finies d'un bout a l'autre. La page de la conversation le montre depuis
+            # novembre ; ce qui la regarde du dehors n'avait rien, donc se trompait.
+            "fond": resume_du_fond(etat),
             # « pret » : l'agent a branche ses commandes. Avant, la page repond mais un
             # message n'a personne pour le recevoir — c'est ce qu'un lanceur doit attendre.
             "pret": self._on_commande is not None,

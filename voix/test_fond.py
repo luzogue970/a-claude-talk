@@ -435,6 +435,85 @@ def le_parcours_entier_d_une_relance_automatique():
     dire(taches(w) == [], "la tâche de fond s'est éteinte au passage")
 
 
+def le_tableau_de_bord_voit_le_workflow_sans_ouvrir_la_page():
+    """TF — le parcours tel que je le vis, vu du tableau de bord.
+
+    « Côté socle, les conversations sont présentées comme prêtes ; j'y vais, et le dernier
+    message dit qu'un workflow est lancé et qu'on attend ses réponses. » La page de la
+    conversation savait tout cela depuis novembre ; ce qui la regarde de l'extérieur n'avait
+    que « travail », et « travail » est faux dès la seconde où le tour rend la main.
+
+    Rien de simulé ici : un vrai serveur, de vrais messages du SDK dans la vraie boucle de
+    drainage, et la sonde HTTP que le tableau interroge toutes les cinq secondes.
+    """
+    print("\n=== fonctionnel : le tableau de bord voit le workflow ===")
+    import json as _json
+    import aiohttp
+    from tableau import Tableau
+
+    async def parcours():
+        tab = Tableau(port=7901, ouvrir=False)
+        url = await tab.demarrer()
+        try:
+            w = Worker(tableau=tab)
+            tab.publier("config", valeurs={"projet": "/home/x/insnap"})
+
+            async def sonder():
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(url + "/etat.json") as r:
+                        return _json.loads(await r.text())
+
+            # Tour 1 : je demande une revue, Claude lance un workflow, et rend la main.
+            w.client = FauxClient([
+                AssistantMessage(content=[ToolUseBlock(
+                    id="toolu_w", name="Workflow",
+                    input={"script": "...", "description": "revue en six angles"})],
+                    model="opus"),
+                UserMessage(content=[ToolResultBlock(
+                    tool_use_id="toolu_w",
+                    content="Workflow launched in background. Task ID: w0airn0p0\n"
+                            "Summary: revue en six angles")]),
+                AssistantMessage(content=[TextBlock(
+                    text="Je lance la revue, je te préviens quand les six agents ont rendu.")],
+                    model="opus"),
+                fin(),
+            ])
+            await w._drainer_boucle()
+
+            d = await sonder()
+            dire(d["travail"] is False,
+                 "le tour est fini : plus personne ne réfléchit, et c'est vrai")
+            dire(d["fond"]["taches"] == 1,
+                 "mais la sonde dit qu'une tâche tourne encore — c'est exactement ce que "
+                 "le tableau n'avait aucun moyen de savoir, d'où « prête »")
+            dire(d["fond"]["quoi"][0]["nom"] == "Workflow"
+                 and "revue" in d["fond"]["quoi"][0]["cible"],
+                 f"et elle la nomme : {d['fond']['quoi'][0]['nom']} · "
+                 f"{d['fond']['quoi'][0]['cible']}")
+            dire(d["reponse"].startswith("Je lance la revue"),
+                 "la réponse du tour dit la même chose, mot pour mot : les deux doivent "
+                 "concorder, sinon c'est la notification qui ment")
+
+            # Tour 2 : la notification de fin arrive, un tour plus tard.
+            w.client = FauxClient([
+                UserMessage(content="<task-notification><task-id>w0airn0p0</task-id>"
+                                    "<status>completed</status></task-notification>"),
+                AssistantMessage(content=[TextBlock(text="La revue a rendu ses six avis.")],
+                                 model="opus"),
+                fin(2),
+            ])
+            await w._drainer_boucle()
+
+            d2 = await sonder()
+            dire(d2["fond"]["taches"] == 0 and d2["fond"]["depuis"] == 0.0,
+                 "la notification reçue, la conversation redevient disponible — et la "
+                 "sonde le dit tout de suite, sans attendre que quelqu'un ouvre la page")
+        finally:
+            await tab.arreter()
+
+    asyncio.run(parcours())
+
+
 def main():
     la_tache_s_ouvre_sur_son_PROPRE_identifiant()
     sans_identifiant_lisible_on_retombe_sur_celui_de_l_outil()
@@ -451,6 +530,7 @@ def main():
     un_tour_relance_par_une_tache_de_fond_rallume_le_travail()
     un_message_qui_traine_apres_un_arret_ne_rallume_rien()
     le_parcours_entier_d_une_relance_automatique()
+    le_tableau_de_bord_voit_le_workflow_sans_ouvrir_la_page()
     print("\nTOUT VERT" if ok else "\nDES ECHECS")
     sys.exit(0 if ok else 1)
 

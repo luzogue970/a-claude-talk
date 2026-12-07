@@ -696,6 +696,125 @@ async def l_etat_se_lit_sans_page():
         await t.arreter()
 
 
+def le_resume_du_fond_tient_dans_une_sonde():
+    """TU — ce que /etat.json dit du travail d'arriere-plan, sans serveur.
+
+    Le defaut : « travail: false » etait la seule chose qu'on pouvait lire de l'exterieur,
+    et un tour qui rend la main en laissant tourner un workflow la publie exactement comme
+    un tour vraiment fini. La carte disait « prête », la notification disait « c'est fini ».
+    """
+    print("\n=== le resume du fond tient dans une sonde ===")
+    from tableau import FOND_DETAIL_MAX, FOND_TEXTE_MAX, resume_du_fond
+
+    dire(resume_du_fond({}) == {"taches": 0, "delegues": 0, "agents": 0, "actifs": 0,
+                                "depuis": 0.0, "quoi": [], "qui": []},
+         "rien qui tourne : tous les compteurs a zero, et aucune liste a lire")
+
+    etat = {"fond": {"taches": [
+        {"id": "w1", "nom": "Workflow", "cible": "revue en six angles", "depuis": 1000.0,
+         "agents": [{"nom": "a", "etat": "en cours"}, {"nom": "b", "etat": "fini"},
+                    {"nom": "c", "etat": "en cours"}]},
+        {"id": "b1", "nom": "Bash", "cible": "npm test", "depuis": 1200.0},
+    ]}, "agents": {"liste": [
+        {"id": "t1", "nom": "explorer les tests", "sorte": "Explore",
+         "fait": "Grep tests/", "depuis": 1300.0, "fond": False},
+    ]}}
+    r = resume_du_fond(etat)
+    dire(r["taches"] == 2, f"les taches de fond se comptent ({r['taches']})")
+    dire(r["delegues"] == 1, "les delegues du premier plan se comptent a part : une tache "
+                             "de fond survit au tour, un delegue ne vit que pendant")
+    dire((r["agents"], r["actifs"]) == (3, 2),
+         f"et les agents d'un workflow, dont ceux qui tournent encore ({r['actifs']}/{r['agents']})")
+    dire(r["depuis"] == 1000.0,
+         "« depuis » date le PLUS ANCIEN : c'est lui qui dit depuis combien de temps "
+         "la conversation n'est plus disponible")
+    dire([q["nom"] for q in r["quoi"]] == ["Workflow", "Bash"], "chaque tache est nommee")
+    dire(r["quoi"][0]["cible"] == "revue en six angles",
+         "avec ce sur quoi elle porte — sinon « 2 en arriere-plan » ne dit rien d'utile")
+    dire((r["quoi"][0]["agents"], r["quoi"][0]["actifs"]) == (3, 2),
+         "et un workflow dit ou en est son orchestration")
+    dire(r["qui"][0]["fait"] == "Grep tests/",
+         "un delegue dit ce qu'il fait a cette seconde")
+
+    # Ce fichier est relu toutes les cinq secondes, pour chaque conversation ouverte. Une
+    # cible non bornee, c'est le prompt entier d'un workflow qui part a chaque sonde.
+    long = resume_du_fond({"fond": {"taches": [
+        {"nom": "Workflow", "cible": "mot " * 400, "depuis": 1.0}
+        for _ in range(FOND_DETAIL_MAX + 4)]}})
+    dire(long["taches"] == FOND_DETAIL_MAX + 4, "tout ce qui tourne est COMPTE")
+    dire(len(long["quoi"]) == FOND_DETAIL_MAX,
+         f"mais seuls les premiers sont nommes ({FOND_DETAIL_MAX}) : au-dela, "
+         f"la sonde couterait plus cher que la page qu'elle evite d'ouvrir")
+    dire(len(long["quoi"][0]["cible"]) <= FOND_TEXTE_MAX,
+         f"et chaque libelle est borne a {FOND_TEXTE_MAX} caracteres")
+
+    # Le worker publie ces etats ; rien ne garantit leur forme apres une mise a jour de
+    # l'un des deux cotes. Une sonde qui leve, c'est une session declaree morte.
+    casse = resume_du_fond({"fond": {"taches": ["pas un dict", None]},
+                            "agents": {"liste": "n'importe quoi"}})
+    dire(casse["taches"] == 0 and casse["delegues"] == 0,
+         "une charge malformee ne fait pas tomber la sonde : elle ne compte rien")
+
+
+async def le_fond_se_lit_sans_page():
+    """TI — le meme resume, mais via le vrai serveur et de vrais evenements publies.
+
+    Le TU ci-dessus tient la forme ; celui-ci tient le branchement, c'est-a-dire les deux
+    noms d'etat (« fond », « agents ») qui relient le worker a la sonde. Les renommer d'un
+    seul cote ne leve rien : ça publie zero, et la conversation redevient « prête ».
+    """
+    print("\n=== le travail de fond se lit sans ouvrir la page ===")
+    import json as _json
+    from tableau import Tableau
+
+    t = Tableau(port=7899, ouvrir=False)
+    url = await t.demarrer()
+    try:
+        t.publier("config", valeurs={"projet": "/home/x/insnap"})
+        t.publier("travail", actif=False, reponse="Je lance ça, je te préviens.")
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url + "/etat.json") as r:
+                d = _json.loads(await r.text())
+        dire(d["travail"] is False and d["fond"]["taches"] == 0,
+             "un tour vraiment fini ne laisse rien derriere lui")
+
+        t.publier("fond", taches=[{"id": "wf1", "nom": "Workflow",
+                                   "cible": "revue en six angles", "depuis": time.time(),
+                                   "agents": [{"nom": "bugs", "etat": "en cours"},
+                                              {"nom": "perf", "etat": "fini"}]}])
+        t.publier("agents", liste=[{"id": "tu1", "nom": "auditer les tests",
+                                    "sorte": "Explore", "fait": "Read tests.py",
+                                    "depuis": time.time(), "fond": False}])
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url + "/etat.json") as r:
+                d2 = _json.loads(await r.text())
+        dire(d2["travail"] is False, "le tour est bien fini — c'est tout le probleme")
+        dire(d2["fond"]["taches"] == 1 and d2["fond"]["delegues"] == 1,
+             "et pourtant la sonde dit qu'il reste du travail : la conversation n'est "
+             "pas disponible, meme si plus personne ne reflechit")
+        dire(d2["fond"]["quoi"][0]["cible"] == "revue en six angles",
+             "elle dit meme sur quoi, pour qu'on sache s'il faut y aller")
+        dire((d2["fond"]["agents"], d2["fond"]["actifs"]) == (2, 1),
+             "et ou en est le workflow")
+        dire(abs(d2["fond"]["depuis"] - time.time()) < 5,
+             "l'age est en temps d'horloge, comme « fin » et « debut » : une duree se "
+             "calcule sur un nombre, a n'importe quelle cadence de relecture")
+
+        # Le worker republie la liste entiere a chaque changement — jamais un ajout. Une
+        # tache finie disparait donc d'elle-meme, et la sonde doit suivre sans retard :
+        # c'est ce qui rouvre la conversation.
+        t.publier("fond", taches=[])
+        t.publier("agents", liste=[])
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url + "/etat.json") as r:
+                d3 = _json.loads(await r.text())
+        dire(d3["fond"] == {"taches": 0, "delegues": 0, "agents": 0, "actifs": 0,
+                            "depuis": 0.0, "quoi": [], "qui": []},
+             "la derniere tache terminee rend la conversation disponible, tout de suite")
+    finally:
+        await t.arreter()
+
+
 async def une_image_arrive_par_son_chemin():
     """Montrer vaut mieux que decrire — encore faut-il que l'image se pose quelque part.
 
@@ -1248,6 +1367,8 @@ async def principal():
     le_plafond_suit_le_plancher()
     await l_etat_survit_a_l_eviction()
     await l_etat_se_lit_sans_page()
+    le_resume_du_fond_tient_dans_une_sonde()
+    await le_fond_se_lit_sans_page()
     await une_image_arrive_par_son_chemin()
     un_moteur_sans_direct_est_annonce()
     tout_genre_affiche_a_un_filtre()
