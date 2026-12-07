@@ -66,6 +66,11 @@ ETATS = frozenset({
     # rechargee pendant qu'un agent travaille doit le retrouver, sinon elle affirme que
     # rien ne tourne au moment precis ou l'on vient verifier que quelque chose tourne.
     "agents",
+    # Le rendez-vous pris avec une fenetre de quota qui s'est fermee. Un ETAT : l'attente
+    # dure des heures, la page sera rechargee entre-temps, et une conversation qui attend
+    # sa reouverture ne doit pas avoir l'air arretee — c'est la seule chose qui distingue
+    # « ca repart a 18 h 47 » de « c'est mort ».
+    "attente_quota",
     # La dictee retenue : ce qui attend dans la barre. Un ETAT, parce qu'une seule compte —
     # la derniere — et qu'elle doit etre vide une fois consommee. Rejouee comme un simple
     # evenement, chaque vieille dictee de l'historique revenait remplir la barre a la
@@ -1002,6 +1007,18 @@ class Tableau:
                 # fait pour etre lu ; une duree se calcule sur un nombre, et un nombre ne
                 # change pas de sens a minuit.
                 "quand": float((etat.get("attente_reponse") or {}).get("quand") or 0.0),
+            },
+            # Le rendez-vous pris avec une fenêtre de quota pleine. Publié ici pour la
+            # même raison que « question » : une conversation qui attend la réouverture de
+            # sa fenêtre ne produit aucun événement pendant des heures, donc un superviseur
+            # qui ferme les sessions oisives fermerait précisément celle qui a un
+            # rendez-vous — et le travail commencé partirait avec elle, à quelques minutes
+            # du moment où il pouvait enfin reprendre.
+            "attente": {
+                "quota": bool((etat.get("attente_quota") or {}).get("actif")),
+                # L'heure de la reprise, en temps d'horloge. Une durée serait fausse dès la
+                # minute suivante ; une date se lit à n'importe quelle cadence.
+                "quand": float((etat.get("attente_quota") or {}).get("quand") or 0.0),
             },
             # Le travail qui continue APRES le tour. Sans ce champ, « travail: false » se
             # lisait « prête » — alors que le dernier message dit « je lance ça, je te
@@ -3309,6 +3326,14 @@ const GROUPES = [
       cache: true },
     { g: "reprise_auto", lib: "reprise auto",
       quoi: "un tour coupé par une panne technique, reparti tout seul — sans rien te redemander" },
+    // Décoché par défaut : c'est un ÉTAT, publié pour ce qui regarde la session du dehors —
+    // le superviseur, qui ferme les sessions silencieuses et fermerait sinon celle qui a un
+    // rendez-vous. Dans le flux, la ligne « reprise auto » juste au-dessus dit déjà la même
+    // chose, en français et avec l'heure. Deux récits du même fait, et ici on republie
+    // toutes les cinq minutes : laissé coché, il remplirait la conversation d'une attente.
+    { g: "attente_quota", lib: "attente de quota",
+      quoi: "le rendez-vous pris avec une fenêtre pleine : à quelle heure ça repart",
+      cache: true },
     { g: "contexte", lib: "contexte",  quoi: "la conversation compactée, et ce qu'elle pesait" },
   ]},
   { nom: "Commandes", aide: "ce que tu pilotes, à la voix ou depuis cette page", genres: [

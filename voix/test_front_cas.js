@@ -98,11 +98,14 @@ const caches = tousGenres.filter(e => e.cache).map(e => e.g).sort();
 // l emprunt d un tour, se rend tout seul — une ligne pour un changement que personne n avait
 // demande), « attente_fond » raconte la decision de ne pas parler tout de suite, alors que ce
 // qu elle attend est deja dans le panneau des taches de fond, en plus detaille.
+// « attente_quota » est du meme bois : un etat publie pour le superviseur du dehors, redit
+// toutes les cinq minutes pendant une attente qui peut durer trois heures — et la ligne
+// « reprise auto » du flux l annonce deja, en francais et avec l heure.
 // Sur un telephone ils s intercalent entre deux choses a lire sans rien apprendre a qui ecoute.
 // Tous restent disponibles dans les filtres, pour relire apres coup.
 dire(JSON.stringify(caches) === JSON.stringify(
-       ['attente_fond', 'dictee', 'log', 'micro', 'modele', 'ordre', 'partiel', 'resultat',
-        'systeme', 'tour']),
+       ['attente_fond', 'attente_quota', 'dictee', 'log', 'micro', 'modele', 'ordre',
+        'partiel', 'resultat', 'systeme', 'tour']),
      'decoches par defaut : ' + caches.join(', '));
 dire(!actifs.has('dictee'), 'le texte retenu n apparait pas dans le flux au demarrage');
 dire(tousGenres.some(e => e.g === 'dictee'),

@@ -1638,6 +1638,10 @@ async def entrypoint(ctx: JobContext):
 
     worker = Worker(on_permission=on_permission, on_question=on_question,
                     tableau=tableau, conversation=conv)
+    # Le worker a besoin d'une seule chose du quota : l'heure a laquelle la fenetre se
+    # rouvre, quand elle s'est fermee sur un tour. Sans elle, il ne sait que reessayer trois
+    # fois contre un refus date — et les trois echouent par construction.
+    worker.quota = quota
     await worker.start()
     agent = Voix(worker, porte_parole, tableau, quota, conv)
 

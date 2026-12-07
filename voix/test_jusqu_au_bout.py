@@ -24,6 +24,8 @@ Trois garanties, et ce fichier les tient :
 
 import asyncio
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -289,6 +291,215 @@ async def trois_echecs_rendent_la_parole():
         W.ATTENTES_RELANCE = attentes
 
 
+
+# ------------------------------------------------------- TU : le mur de quota
+class QuotaFactice:
+    def __init__(self, fenetres):
+        self.fenetres = fenetres
+
+
+def un_mur_de_quota_n_est_pas_une_panne():
+    """Trois reprises contre une porte fermée à clé, c'est trois fois le même refus.
+
+    Mesuré le 7 décembre 2026, en direct, sur cette conversation : la fenêtre glissante de
+    cinq heures s'est fermée, et le tour a été repris à 20 s, 90 s puis 300 s — trois 429
+    identiques, puis l'abandon. La fenêtre, elle, se rouvrait une heure plus tard. Rien
+    n'expire dans un quota : il se remet à zéro à une date connue, et cette date est la
+    seule information qui compte.
+    """
+    import worker as W
+
+    print("\n=== un 429 est un rendez-vous, pas un aléa ===")
+    dire(W.mur_de_quota(W.Journal(fin="success", api_statut=429)),
+         "un 429 est reconnu comme un mur, quel que soit le sous-type annoncé")
+    dire(not W.mur_de_quota(W.Journal(fin="error_during_execution", api_statut=500)),
+         "un 500 n'en est pas un : lui, il passe, et reprendre tout de suite est la bonne idée")
+    dire(not W.mur_de_quota(W.Journal(fin="error_during_execution")),
+         "une exécution coupée sans code HTTP non plus")
+
+    w = W.Worker()
+    rouvre = time.time() + 3600
+    attente = w._attente_de_mur(W.Journal(api_statut=429, remise_a_zero=rouvre))
+    dire(attente is not None and abs(attente - (3600 + W.MARGE_APRES_REMISE)) < 5,
+         f"on attend la remise à zéro PLUS la marge, pas 20 secondes ({round(attente or 0)} s)")
+    dire(W.MARGE_APRES_REMISE >= 300,
+         f"et la marge se compte en minutes : repartir à la seconde près rend un 429 "
+         f"qui aurait coûté une attente entière pour rien ({W.MARGE_APRES_REMISE:.0f} s)")
+    dire(w._attente_de_mur(W.Journal(fin="error_during_execution")) is None,
+         "ce qui n'est pas un mur ne passe pas par là : les reprises rapides restent")
+    dire(w._attente_de_mur(W.Journal(api_statut=429)) is None,
+         "et sans date de réouverture non plus — sans rien savoir, insister reste "
+         "la moins mauvaise réponse")
+
+    w.quota = QuotaFactice([
+        {"cle": "semaine", "reset_iso": "2027-01-01T00:00:00+00:00"},
+        {"cle": "session", "reset_iso": datetime.fromtimestamp(rouvre, timezone.utc).isoformat()},
+    ])
+    lu = w._attente_de_mur(W.Journal(api_statut=429))
+    dire(lu is not None and abs(lu - (3600 + W.MARGE_APRES_REMISE)) < 5,
+         "à défaut d'événement du SDK, la date se lit dans le relevé de quota")
+    dire(W.remise_du_quota(QuotaFactice([{"cle": "session", "reset_iso": "pas une date"}])) == 0.0,
+         "un relevé illisible rend zéro, pas une exception : on retombe sur l'ancienne conduite")
+    dire(W.remise_du_quota(None) == 0.0, "et pas de relevé du tout non plus")
+
+    # L'événement du SDK passe devant le relevé : il vient de l'API, pas d'un cache de
+    # cinq minutes partagé avec le tableau.
+    w._remise_vue = time.time() + 7200
+    tot = w._attente_de_mur(W.Journal(api_statut=429, remise_a_zero=rouvre))
+    dire(tot is not None and abs(tot - (3600 + W.MARGE_APRES_REMISE)) < 5,
+         "ce que le tour a entendu passe avant ce que la session a entendu avant lui")
+
+
+def la_raison_dit_l_heure_du_retour():
+    """« une erreur a coupé l'exécution » envoie chercher une panne là où il n'y en a pas."""
+    import worker as W
+
+    print("\n=== ce qu'on me dit d'un mur : quand ça revient ===")
+    quand = time.localtime(time.time() + 3600)
+    j = W.Journal(fin="success", api_statut=429, remise_a_zero=time.time() + 3600)
+    raison = j.pourquoi_arrete() or ""
+    dire("quota" in raison and "pleine" in raison,
+         f"on me dit que la fenêtre est pleine — « {raison} »")
+    dire(f"{quand.tm_hour} h {quand.tm_min:02d}" in raison,
+         "et à quelle HEURE elle se rouvre : une durée serait fausse dès la minute suivante")
+    dire("429" in raison, "le code reste écrit : c'est ce qu'on cherche dans un journal")
+    sans = W.Journal(fin="success", api_statut=429).pourquoi_arrete() or ""
+    dire("quota" in sans and "se remet" not in sans,
+         "sans date connue, on ne l'invente pas")
+
+
+# ------------------------------------------------------- TI : la boucle entière
+async def un_mur_attend_la_remise_a_zero_puis_repart():
+    """Un seul rendez-vous, pas trois essais — et la demande repart telle quelle."""
+    import worker as W
+
+    print("\n=== la fenêtre se rouvre, la demande repart toute seule ===")
+    marge, W.MARGE_APRES_REMISE = W.MARGE_APRES_REMISE, 0.0
+    attentes, W.ATTENTES_RELANCE = W.ATTENTES_RELANCE, (9999, 9999, 9999)
+    try:
+        tab = TableauFactice()
+        w = W.Worker(tableau=tab)
+        w.quota = QuotaFactice([{"cle": "session",
+                                 "reset_iso": datetime.now(timezone.utc).isoformat()}])
+        w.client = ClientScenarise([
+            [parole("je commence"), resultat("success", api=429)],
+            [parole("et voilà, c'est fini"), resultat("success")],
+        ])
+        pompe = asyncio.create_task(w._drainer())
+        await w.envoyer("compile le projet")
+
+        recu = []
+
+        async def ecouter():
+            while True:
+                recu.append(await w.events.get())
+
+        oreille = asyncio.create_task(ecouter())
+        await attendre(lambda: any(g == "fin" for g, _ in recu), limite=5.0)
+        oreille.cancel()
+        pompe.cancel()
+
+        fins = [j for g, j in recu if g == "fin"]
+        dire(len(fins) == 1, f"un seul bilan, celui du tour qui a abouti ({len(fins)})")
+        dire(fins and fins[0].fin == "success", "et il a abouti")
+        dire(fins and fins[0].question == "compile le projet",
+             "il parle de ma demande, pas de la phrase de reprise")
+        dire(fins and fins[0].murs == 1 and fins[0].relances == 0,
+             "le mur est compté à part : il n'a pas mangé les reprises rapides "
+             "dont la coupure suivante aurait besoin")
+        dire(len(w.client.envoyes) == 2,
+             f"la demande est partie DEUX fois en tout, pas quatre ({len(w.client.envoyes)})")
+        murs = [d for g, d in tab.lignes if g == "reprise_auto" and d.get("mur")]
+        dire(murs and "sans rien te redemander" in murs[0].get("texte", ""),
+             "la page dit que ça repart tout seul, et à quelle heure")
+        dire(murs and murs[0].get("quand", 0) > 0,
+             "avec l'heure en nombre à côté du texte, pour qui la relit plus tard")
+        attentes_pub = [d for g, d in tab.lignes if g == "attente_quota"]
+        dire(any(d.get("actif") for d in attentes_pub),
+             "l'attente est publiée pendant qu'elle dure")
+        dire(attentes_pub and not attentes_pub[-1].get("actif"),
+             "et éteinte après : un état qui reste allumé ment aussi longtemps que la session")
+    finally:
+        W.MARGE_APRES_REMISE, W.ATTENTES_RELANCE = marge, attentes
+
+
+async def deux_murs_d_affilee_rendent_la_parole():
+    """Si la fenêtre se referme aussitôt rouverte, ce tour n'y tient pas. On me le dit."""
+    import worker as W
+
+    print("\n=== un deuxième mur n'est plus un rendez-vous, c'est une réponse ===")
+    marge, W.MARGE_APRES_REMISE = W.MARGE_APRES_REMISE, 0.0
+    try:
+        tab = TableauFactice()
+        w = W.Worker(tableau=tab)
+        w.quota = QuotaFactice([{"cle": "session",
+                                 "reset_iso": datetime.now(timezone.utc).isoformat()}])
+        w.client = ClientScenarise([[resultat("success", api=429)] for _ in range(3)])
+        pompe = asyncio.create_task(w._drainer())
+        await w.envoyer("compile le projet")
+
+        recu = []
+
+        async def ecouter():
+            while True:
+                recu.append(await w.events.get())
+
+        oreille = asyncio.create_task(ecouter())
+        await attendre(lambda: any(g == "fin" for g, _ in recu), limite=5.0)
+        await asyncio.sleep(0.2)
+        oreille.cancel()
+        pompe.cancel()
+
+        fins = [j for g, j in recu if g == "fin"]
+        dire(len(fins) == 1, f"un seul bilan, celui de l'abandon ({len(fins)})")
+        dire(fins and fins[0].murs == W.MURS_MAX,
+             f"après exactement {W.MURS_MAX} attente(s), pas une de plus")
+        raison = fins[0].pourquoi_arrete() if fins else ""
+        dire(raison and "déjà attendu" in raison,
+             f"et on me dit qu'on a déjà attendu — « {raison} »")
+        dire(len(w.client.envoyes) == 2,
+             f"deux envois en tout, puis on rend la parole ({len(w.client.envoyes)})")
+        dire(not [d for g, d in tab.lignes if g == "attente_quota" and d.get("actif")][-1:]
+             or not [d for g, d in tab.lignes if g == "attente_quota"][-1].get("actif"),
+             "et plus aucune attente n'est annoncée en cours")
+    finally:
+        W.MARGE_APRES_REMISE = marge
+
+
+# ------------------------------------------------------- TF : ce que ça change pour moi
+async def la_session_qui_a_rendez_vous_n_a_pas_l_air_oubliee():
+    """« Je demande, le quota est plein, je ne touche à rien, et ça repart. »
+
+    Le piège est ailleurs que dans le worker : pendant l'attente, la conversation ne produit
+    plus rien pendant des heures. Pour le superviseur qui ferme les sessions oisives, c'est
+    le portrait exact d'une session oubliée — et la fermer perdrait le travail commencé, à
+    quelques minutes du moment où il repartait. Il lui faut donc le rendez-vous dans
+    `/etat.json`, pas seulement à l'écran.
+    """
+    import worker as W
+    from tableau import Tableau
+
+    print("\n=== pendant l'attente, le dehors voit un rendez-vous, pas une session morte ===")
+    tableau = Tableau(port=0)
+    w = W.Worker(tableau=tableau)
+    rouvre = time.time() + 3600
+    w._voir("attente_quota", actif=True, quand=rouvre,
+            texte=f"reprise prévue {W._dire_heure(rouvre)}")
+
+    dire("attente_quota" in tableau.etat,
+         "c'est un ÉTAT : rechargée en pleine attente, la page le retrouve au lieu "
+         "de montrer une conversation arrêtée")
+    import json as _json
+    publie = _json.loads(tableau.etat["attente_quota"])
+    dire(publie.get("actif") is True and abs(publie.get("quand", 0) - rouvre) < 2,
+         "et il porte l'heure du retour, en temps d'horloge")
+
+    w._voir("attente_quota", actif=False, quand=0.0, texte="")
+    dire(not _json.loads(tableau.etat["attente_quota"]).get("actif"),
+         "une fois reparti, plus de rendez-vous : sinon la session ne se fermerait plus jamais")
+
+
+
 # ---------------------------------------------------------------------------- TF
 async def un_tour_fige_ne_me_fait_pas_attendre_une_heure():
     """Le parcours de la conversation insnap : plus un message, et personne ne regardait."""
@@ -468,6 +679,11 @@ async def principal():
     await une_reprise_ne_perd_pas_le_travail_fait()
     await un_429_repart_sans_me_coûter_une_ecoute()
     await trois_echecs_rendent_la_parole()
+    un_mur_de_quota_n_est_pas_une_panne()
+    la_raison_dit_l_heure_du_retour()
+    await un_mur_attend_la_remise_a_zero_puis_repart()
+    await deux_murs_d_affilee_rendent_la_parole()
+    await la_session_qui_a_rendez_vous_n_a_pas_l_air_oubliee()
     await un_tour_fige_ne_me_fait_pas_attendre_une_heure()
     await la_veille_ne_coupe_pas_un_tour_qui_travaille()
     un_tour_blanc_est_une_panne_pas_une_reponse()

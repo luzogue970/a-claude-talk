@@ -16,6 +16,7 @@ import logging
 import os
 import warnings
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from claude_agent_sdk import (
@@ -33,6 +34,14 @@ from claude_agent_sdk import (
     ToolUseBlock,
     UserMessage,
 )
+
+try:
+    # Ajoute par le SDK fin 2026. Sans lui on ne sait QUE lire un 429 apres coup ; avec lui
+    # on apprend la date de remise a zero au moment ou le mur tombe, ce qui est exactement
+    # l'information qui manquait pour savoir quand revenir.
+    from claude_agent_sdk import RateLimitEvent
+except ImportError:                                   # SDK plus ancien
+    RateLimitEvent = ()                               # `isinstance(x, ())` est toujours faux
 
 import config
 
@@ -226,6 +235,15 @@ class Journal:
     # le tour, donc remis a zero des que je demande autre chose — c'est exactement la borne
     # qu'on veut : trois reprises par demande, pas trois par session.
     relances: int = 0
+    # Quand la fenetre qui nous a fermes se remet a zero, en temps unix. 0 si on l'ignore.
+    # Un 429 n'est pas un alea de transport : c'est un fait DATE. Tant qu'on ne portait pas
+    # cette date, la seule chose qu'on savait faire d'un mur de quota etait de s'y cogner
+    # trois fois de plus.
+    remise_a_zero: float = 0.0
+    # Combien de fois ce tour a attendu une remise a zero. Compte a part des `relances` :
+    # les deux n'ont pas la meme nature, donc pas le meme budget — trois reprises rapides
+    # devant une coupure, une attente longue devant un mur.
+    murs: int = 0
 
     def enchainer(self, *suivants: "Journal") -> "Journal":
         """Un seul journal pour la suite de tours qui n'en fait qu'un pour celui qui ecoute.
@@ -252,6 +270,7 @@ class Journal:
             stop=dernier.stop,
             erreurs=[e for j in tous for e in j.erreurs],
             api_statut=dernier.api_statut,
+            remise_a_zero=dernier.remise_a_zero,
             fond_en_cours=list(dernier.fond_en_cours),
         )
 
@@ -273,6 +292,14 @@ class Journal:
         if self.fin == "error_max_structured_output_retries":
             return ("je me suis arrêté avant d'avoir fini : trop d'essais pour produire une "
                     "sortie structurée")
+        if self.api_statut == 429:
+            # Pas « une erreur a coupé l'exécution » : ça envoie chercher une panne là où
+            # il n'y en a pas. Un 429 dit une seule chose, et elle est datée.
+            quand = _dire_heure(self.remise_a_zero)
+            deja = " — et j'avais déjà attendu une remise à zéro" if self.murs else essais
+            return ("je me suis arrêté avant d'avoir fini : la fenêtre de quota est "
+                    "pleine (429)"
+                    + (f", elle se remet à zéro {quand}" if quand else "") + deja)
         if self.fin == "error_during_execution" or self.api_statut:
             bout = f" — {detail}" if detail else ""
             if self.api_statut:
@@ -354,6 +381,25 @@ TOUR_BLANC_S = 15
 # Des attentes qui montent. Une limite de debit ne se vide pas en dix secondes : repartir
 # tout de suite ne fait que reprendre le meme refus, en payant le contexte une fois de plus.
 ATTENTES_RELANCE = (20, 90, 300)
+# Un mur de quota n'est pas une panne. Mesure du 7 decembre 2026, sur cette conversation :
+# la fenetre glissante de cinq heures s'est fermee, le CLI a rendu 429, et on a repris trois
+# fois — a 20 s, 90 s puis 300 s. Les trois ont repris le meme refus, a la seconde pres, et
+# le tour a ete abandonne ; la fenetre, elle, se rouvrait une heure plus tard. Rien
+# n'« expire » dans un quota : il se remet a zero a une date connue. Reprendre avant cette
+# date ne peut pas marcher — c'est la seule panne de cette liste dont on sache d'avance que
+# le remede ne tiendra pas — et ca repaie le contexte entier a chaque essai.
+#
+# On attend donc la remise a zero, puis cette marge. Sept minutes, pas trente secondes : la
+# fenetre est glissante, le decompte que l'API publie est arrondi, et repartir une minute
+# trop tot rend un 429 qui aurait coute une attente complete pour rien.
+MARGE_APRES_REMISE = 7 * 60.0
+# Au-dela, on ne tient plus la conversation ouverte a attendre : une fenetre
+# hebdomadaire se compte en jours, et ce n'est plus une reprise, c'est un rendez-vous.
+ATTENTE_QUOTA_MAX = 6 * 3600.0
+# Une seule attente longue par demande. Deux murs d'affilee veulent dire que la fenetre
+# s'est refermee tout de suite apres s'etre rouverte — donc que ce tour, a lui seul, ne
+# tient pas dedans : y revenir une troisieme fois ne ferait que recommencer.
+MURS_MAX = 1
 RELANCE_APRES_PANNE = (
     "(reprise automatique : {raison}. Le tour précédent a été coupé en cours de route. "
     "Reprends exactement où tu en étais, sans refaire ce qui est déjà fait et sans me "
@@ -390,6 +436,44 @@ def reprenable(journal: "Journal") -> bool:
     if journal.tour_blanc():
         return True
     return journal.fin in ("error_during_execution", "error_max_turns")
+
+
+def _dire_heure(unix: float) -> str:
+    """« à 18 h 42 ». Une heure d'horloge, pas une duree : « dans 3 h 47 » ne veut plus rien
+    dire quand on relit la ligne vingt minutes plus tard, et c'est exactement ce qui arrive
+    a une ligne qui annonce une attente longue."""
+    if not unix:
+        return ""
+    t = time.localtime(unix)
+    return f"à {t.tm_hour} h {t.tm_min:02d}"
+
+
+def remise_du_quota(quota) -> float:
+    """La remise a zero de la fenetre de session, lue dans le releve de quota.
+
+    Dernier recours, et il sert : l'evenement du SDK n'arrive que lorsque l'etat CHANGE,
+    donc un tour qui se cogne a un mur deja debout peut ne rien recevoir. Le releve, lui,
+    est la. Il peut avoir cinq minutes — sans importance : la date de remise a zero ne
+    bouge pas pendant la fenetre qu'elle decrit.
+    """
+    for f in getattr(quota, "fenetres", None) or []:
+        if f.get("cle") != "session":
+            continue
+        try:
+            return datetime.fromisoformat(f.get("reset_iso") or "").timestamp()
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def mur_de_quota(journal: "Journal") -> bool:
+    """Le tour s'est-il arrete parce que la fenetre de quota etait pleine ?
+
+    429 et lui seul. Un 500, un 529 ou une liaison coupee sont des aleas : ils passent, et
+    reprendre tout de suite est la bonne reponse. Un 429 est une porte fermee a cle, avec
+    l'heure d'ouverture ecrite dessus.
+    """
+    return journal.api_statut == 429
 
 
 # Les outils qui DELEGUENT. Pendant qu'ils tournent, le SDK fait remonter les appels
@@ -507,6 +591,19 @@ class Worker:
     # Cadence de relecture du journal d'un workflow. Deux secondes : un agent qui finit se
     # voit sans attendre, et relire quelques lignes coute moins qu'un battement de la page.
     PAS_SUIVI = 2.0
+
+    # Poses sur la CLASSE, pas dans `__init__`, et c'est delibere : l'agent branche le
+    # lecteur de quota apres coup, et plusieurs tests construisent un worker par `__new__`
+    # pour n'eprouver qu'une decision. Un defaut de classe ne peut pas manquer ; un
+    # attribut pose dans `__init__` manque des qu'on ne passe pas par la.
+    #
+    # `quota` : le worker n'en veut qu'une chose — a quelle heure la fenetre se rouvre
+    # quand elle s'est fermee sur lui. Absent, on retombe sur les reprises rapides.
+    quota = None
+    # La derniere remise a zero annoncee par le SDK, toutes fenetres confondues. Gardee au
+    # niveau de la session : l'evenement arrive quand l'etat CHANGE, donc souvent bien
+    # avant le tour qui se cognera au mur.
+    _remise_vue = 0.0
 
     def __init__(self, on_permission=None, on_question=None, tableau=None,
                  conversation=None):
@@ -1082,22 +1179,47 @@ class Worker:
             # tour en cours ne se finira plus et que la page doit cesser de l'attendre.
             self._clore_sur_panne("Claude Code a fermé le flux")
 
-    async def _reprendre(self, mort: Journal):
+    async def _reprendre(self, mort: Journal, attente_mur: float | None = None):
         """Repartir la ou le tour s'est fait couper, sans rien demander a personne.
 
         La voix ne dit rien ici, et c'est voulu : une reprise reussie ne doit pas couter une
         ecoute. Ce qui s'entend, c'est le bilan complet quand le travail aboutit vraiment —
-        ou l'abandon, en clair, si les trois reprises echouent.
+        ou l'abandon, en clair, si les reprises echouent.
+
+        `attente_mur` est le cas du quota : on ne compte plus des essais, on attend une
+        HEURE. La ligne le dit donc en heure d'horloge, et l'etat `attente_quota` le publie
+        pour tout ce qui regarde la session du dehors — sans lui, une conversation qui
+        attend trois heures la reouverture de sa fenetre est indiscernable d'une
+        conversation oubliee, et le superviseur ferme exactement celle qui avait un
+        rendez-vous.
         """
-        rang = mort.relances + 1
-        attente = ATTENTES_RELANCE[min(rang, len(ATTENTES_RELANCE)) - 1]
+        mur = attente_mur is not None
+        if mur:
+            attente, rang, sur = attente_mur, mort.murs + 1, MURS_MAX
+        else:
+            rang = mort.relances + 1
+            attente = ATTENTES_RELANCE[min(rang, len(ATTENTES_RELANCE)) - 1]
+            sur = RELANCES_MAX
         raison = mort.pourquoi_arrete() or "la liaison a lâché"
-        self._voir("reprise_auto", essai=rang, sur=RELANCES_MAX, attente=attente,
-                   texte=(f"{raison} — je reprends tout seul dans {attente} s "
-                          f"(essai {rang}/{RELANCES_MAX}), sans rien te redemander."))
-        log.warning("reprise auto %s/%s dans %ss — %s", rang, RELANCES_MAX, attente, raison)
+        reprise_a = time.time() + attente
+        if mur:
+            self._voir("reprise_auto", essai=rang, sur=sur, attente=round(attente),
+                       mur=True, quand=reprise_a,
+                       texte=(f"{raison} — insister n'y changerait rien : je repars tout "
+                              f"seul {_dire_heure(reprise_a)}, sans rien te redemander."))
+            self._voir("attente_quota", actif=True, quand=reprise_a,
+                       texte=f"reprise prévue {_dire_heure(reprise_a)}")
+        else:
+            self._voir("reprise_auto", essai=rang, sur=sur, attente=attente,
+                       texte=(f"{raison} — je reprends tout seul dans {attente} s "
+                              f"(essai {rang}/{sur}), sans rien te redemander."))
+        log.warning("reprise auto %s %s/%s dans %ss — %s",
+                    "après le mur" if mur else "", rang, sur, round(attente), raison)
         try:
-            await asyncio.sleep(attente)
+            if mur:
+                await self._patienter(attente)
+            else:
+                await asyncio.sleep(attente)
             # Pendant l'attente, tout a pu changer : j'ai pu parler, arreter, ou fermer. Une
             # reprise qui s'empile sur un tour vivant ferait exactement le degat qu'elle
             # pretend reparer.
@@ -1109,7 +1231,7 @@ class Worker:
             # doit etre rejouee, et telle quelle pour que la reponse soit celle attendue.
             relance = (mort.question if mort.tour_blanc() and mort.question
                        else RELANCE_APRES_PANNE.format(raison=raison))
-            await self.envoyer(relance, reprise=mort)
+            await self.envoyer(relance, reprise=mort, mur=mur)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1119,12 +1241,45 @@ class Worker:
             log.exception("la reprise automatique a echoue")
             mort.erreurs = [*mort.erreurs, f"reprise automatique impossible ({exc})"]
             mort.relances = RELANCES_MAX
+            mort.murs = MURS_MAX
             await self.events.put(("fin", mort))
+        finally:
+            # Un etat qui reste allume apres coup ment aussi longtemps que la session vit :
+            # le superviseur croirait un rendez-vous en cours et ne fermerait plus jamais
+            # cette conversation-la.
+            if mur:
+                self._voir("attente_quota", actif=False, quand=0.0, texte="")
+
+    async def _patienter(self, attente: float):
+        """Dormir longtemps en le redisant. Le pouls du serveur tient la liaison, pas la
+        veille du superviseur : celle-la compte les evenements, et une heure sans un seul
+        passe pour de l'oubli. On repose donc l'etat toutes les cinq minutes."""
+        fin = time.monotonic() + attente
+        while True:
+            reste = fin - time.monotonic()
+            if reste <= 0:
+                return
+            await asyncio.sleep(min(reste, 300.0))
+            if reste > 300.0:
+                self._voir("attente_quota", actif=True,
+                           quand=time.time() + (fin - time.monotonic()),
+                           texte=f"reprise prévue {_dire_heure(time.time() + fin - time.monotonic())}")
 
     def _relancer_ou_finir(self, journal_: Journal, arret_voulu: bool) -> bool:
         """Vrai si une reprise a ete lancee — donc si on ne rend PAS la parole maintenant."""
         if arret_voulu or not reprenable(journal_):
             return False
+        attente = self._attente_de_mur(journal_)
+        if attente is not None:
+            # Un mur se traverse en attendant, pas en insistant. Et au-dela d'une demi-
+            # journee ce n'est plus une reprise : la fenetre hebdomadaire se compte en
+            # jours, et tenir une conversation ouverte jusque-la ne rend service a personne.
+            if journal_.murs >= MURS_MAX or attente > ATTENTE_QUOTA_MAX:
+                log.warning("mur de quota : abandon (murs=%s, attente=%ss)",
+                            journal_.murs, round(attente))
+                return False
+            asyncio.get_running_loop().create_task(self._reprendre(journal_, attente))
+            return True
         if journal_.relances >= RELANCES_MAX:
             log.warning("tour abandonne apres %s reprises", journal_.relances)
             return False
@@ -1262,7 +1417,9 @@ class Worker:
                 self.occupe = True
                 self._voir("travail", actif=True)
                 self._veille_demarrer()
-            if isinstance(message, StreamEvent):
+            if RateLimitEvent and isinstance(message, RateLimitEvent):
+                self._limite(message)
+            elif isinstance(message, StreamEvent):
                 self._delta(message)
             elif isinstance(message, AssistantMessage):
                 # Renseigne UNIQUEMENT quand le message vient d'un delegue : c'est le
@@ -1375,6 +1532,47 @@ class Worker:
                 if self._relancer_ou_finir(self.journal, arret_voulu):
                     continue
                 await self.events.put(("fin", self.journal))
+
+    def _limite(self, message):
+        """Ce que le CLI dit de la fenêtre de quota, à la seconde où il le dit.
+
+        `resets_at` est la seule date fiable du dispositif : elle vient de l'API, pas d'un
+        relevé lu cinq minutes plus tôt. On la garde même sur un simple avertissement —
+        c'est la date de la FENÊTRE, pas celle du refus — parce qu'au moment où le mur
+        tombe, le tour est déjà mort et plus personne n'est là pour la demander.
+        """
+        info = getattr(message, "rate_limit_info", None)
+        if info is None:
+            return
+        remise = float(getattr(info, "resets_at", 0) or 0)
+        if remise:
+            self._remise_vue = remise
+            self.journal.remise_a_zero = remise
+        if getattr(info, "status", "") == "rejected":
+            quelle = getattr(info, "rate_limit_type", "") or "de quota"
+            self._voir("log", niveau="WARNING", source="quota",
+                       texte=f"fenêtre {quelle} pleine — remise à zéro "
+                             f"{_dire_heure(remise) or 'inconnue'}")
+
+    def _quand_ca_rouvre(self, mort: "Journal") -> float:
+        """L'heure de réouverture, par ordre de fraîcheur : ce que le tour a entendu, ce
+        que la session a entendu avant lui, puis le relevé de quota."""
+        return (mort.remise_a_zero or self._remise_vue
+                or remise_du_quota(self.quota))
+
+    def _attente_de_mur(self, mort: "Journal") -> float | None:
+        """Combien de temps attendre que la fenêtre se rouvre — None si ce n'est pas un mur,
+        ou si on ignore quand il tombe.
+
+        Ce None compte : sans date, insister trois fois reste la moins mauvaise réponse.
+        On ne remplace l'ancienne conduite que là où on sait vraiment quelque chose.
+        """
+        if not mur_de_quota(mort):
+            return None
+        rouvre = self._quand_ca_rouvre(mort)
+        if not rouvre:
+            return None
+        return max(0.0, rouvre - time.time()) + MARGE_APRES_REMISE
 
     def _delta(self, message: StreamEvent):
         event = message.event if isinstance(message.event, dict) else {}
@@ -1521,7 +1719,7 @@ class Worker:
                    recu=recu or None)
         self._veiller_au_contexte()
 
-    async def envoyer(self, texte: str, reprise: Journal | None = None):
+    async def envoyer(self, texte: str, reprise: Journal | None = None, mur: bool = False):
         """Queued server-side if a turn is already running, so he can speak mid-work.
 
         Si la liaison est morte, on relance AVANT d'envoyer plutot que de laisser la phrase
@@ -1541,10 +1739,21 @@ class Worker:
                 return
         self.arret_demande = False
         if not self.occupe:
+            # Deux compteurs, parce que deux pannes : une coupure se retente vite et
+            # trois fois, un mur de quota s'attend une fois et longtemps. Les melanger
+            # faisait qu'un mur mangeait les reprises rapides dont la coupure suivante
+            # aurait eu besoin.
+            #
+            # Le drapeau vient de `_reprendre`, il ne se redevine PAS ici. Un 429 dont on
+            # ignore l'heure de reouverture repart par les reprises rapides : le relire sur
+            # le seul code HTTP ferait monter le mauvais compteur, donc aucun des deux
+            # n'atteindrait jamais sa borne — boucle infinie, trouvee par le test qui
+            # comptait les abandons.
             self.journal = (Journal(question=texte) if reprise is None else Journal(
                 question=reprise.question, outils=list(reprise.outils),
                 textes=list(reprise.textes), refus=list(reprise.refus),
-                relances=reprise.relances + 1))
+                relances=reprise.relances + (0 if mur else 1),
+                murs=reprise.murs + (1 if mur else 0)))
             self.occupe = True
             self._veille_demarrer()
             # The page shows work in progress instead of the voice announcing it. Spoken
