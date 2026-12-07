@@ -179,14 +179,21 @@ def cle_du_modele(nom: str) -> str:
 #
 # D'ou ces deux fonctions : un seul endroit qui dit la forme, appele au demarrage comme a
 # chaque changement.
+# `defaut` : le reglage avec lequel la session a demarre, celui vers lequel elle revient
+# d'elle-meme. Il est publie a cote de `actuel` pour que la page puisse dire « ce n'est pas
+# le reglage habituel » SANS avoir a le deviner. Elle le devinait : elle retenait le premier
+# modele qu'elle voyait — faux des qu'on rechargeait la page apres un changement, et c'est
+# justement le moment ou l'ecart compte. Un champ qu'on ne publie pas devient un champ que
+# quelqu'un d'autre reconstruit mal.
 def etat_modeles(actuel: str) -> dict:
     return {"liste": [{"cle": k, "libelle": l} for k, (_, l) in MODELES.items()],
-            "actuel": cle_du_modele(actuel)}
+            "actuel": cle_du_modele(actuel), "defaut": cle_du_modele(WORKER_MODEL)}
 
 
 def etat_efforts(actuel: str) -> dict:
     return {"liste": [{"cle": k, "libelle": l} for k, (_, l) in EFFORTS.items()],
-            "actuel": actuel if actuel in EFFORTS else WORKER_EFFORT}
+            "actuel": actuel if actuel in EFFORTS else WORKER_EFFORT,
+            "defaut": WORKER_EFFORT}
 # Les cinq niveaux d'effort du SDK, verifies dans le type de ClaudeAgentOptions :
 # Literal['low', 'medium', 'high', 'xhigh', 'max']. Il n'y en a pas d'autre.
 #

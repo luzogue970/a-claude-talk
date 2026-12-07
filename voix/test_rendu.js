@@ -49,10 +49,12 @@ const LONG = "Oui, c'est faisable, mais le vrai obstacle n'est pas le langage : 
 // Les selecteurs DOIVENT etre remplis : mesurer la largeur d'un select vide passerait
 // l'assertion sans rien verifier, et c'est ce qui est arrive a la premiere version du test.
 const LISTES = [
-  { n: 1, genre: "modeles", actuel: "opus", liste: [
+  // `defaut` : le reglage avec lequel la session a demarre. C'est la reference de la
+  // surbrillance — sans lui, les deux selecteurs restent eteints quoi qu'il arrive.
+  { n: 1, genre: "modeles", actuel: "opus", defaut: "opus", liste: [
       { cle: "opus", libelle: "Opus 5 — le plus capable" },
       { cle: "sonnet", libelle: "Sonnet 5 — équilibré" }] },
-  { n: 2, genre: "efforts", actuel: "xhigh", liste: [
+  { n: 2, genre: "efforts", actuel: "xhigh", defaut: "xhigh", liste: [
       { cle: "xhigh", libelle: "très élevé — défaut" },
       { cle: "max", libelle: "maximum — le plus fouillé, le plus lent" }] },
   { n: 3, genre: "delais", actuel: 5, plafond: 12.5,
@@ -643,6 +645,57 @@ setTimeout(async () => {
       majActivite();
       await poser();
     }
+  }
+
+  // La surbrillance des reglages REMPLACE une ligne du flux : si elle ne se voit pas, ou si
+  // elle pousse l'en-tete sur un rang de plus a 390 px, elle n'a rien remplace du tout. On
+  // passe donc par « recevoir », comme le serveur, et on mesure avant / pendant / apres.
+  {
+    // Transitions neutralisees le temps de la mesure. La feuille de style fait fondre
+    // « color » et « border-color » en 120 ms sur TOUS les controles ; une transition en vol bat
+    // meme une declaration « !important », donc sans ce gel on photographie la couleur de
+    // DEPART et la surbrillance passe pour absente. Deux heures perdues dessus : la regle
+    // CSS etait juste, c'est la mesure qui mentait.
+    const gel = document.createElement("style");
+    gel.textContent = "*{transition:none !important;animation:none !important}";
+    document.head.appendChild(gel);
+    const sm = document.getElementById("modele"), se = document.getElementById("effort");
+    const avantH = document.querySelector("header").offsetHeight;
+    const avantC = getComputedStyle(sm).color;
+    const avantLignes = document.querySelector("main").children.length;
+    recevoir({ n: 900001, genre: "modele", cle: "sonnet", temporaire: false,
+               libelle: "Sonnet 5 — équilibré", h: "12:00:00" });
+    recevoir({ n: 900002, genre: "effort", cle: "max", h: "12:00:00",
+               libelle: "maximum — le plus fouillé, le plus lent" });
+    await poser();
+    releve.reglages = {
+      classeM: sm.className, classeE: se.className,
+      couleurM: getComputedStyle(sm).color, couleurAvant: avantC,
+      pxM: parseFloat(getComputedStyle(sm).fontSize),
+      boiteM: b("#modele"), boiteE: b("#effort"),
+      enteteAvant: avantH, enteteApres: document.querySelector("header").offsetHeight,
+      titreM: sm.title, titreE: se.title,
+      // La ligne est posee mais masquee : c'est tout l'objet du changement. L'effort, lui,
+      // reste visible — une bascule automatique dit POURQUOI elle a lieu, et ca se lit.
+      lignesEnPlus: document.querySelector("main").children.length - avantLignes,
+      modeleAffiche: [...document.querySelectorAll("main > .g-modele")]
+        .filter(el => getComputedStyle(el).display !== "none").length,
+      effortAffiche: [...document.querySelectorAll("main > .g-effort")]
+        .filter(el => getComputedStyle(el).display !== "none").length,
+    };
+    recevoir({ n: 900003, genre: "modele", cle: "opus", temporaire: false,
+               libelle: "Opus 5 — le plus capable", h: "12:00:00" });
+    recevoir({ n: 900004, genre: "effort", cle: "xhigh", h: "12:00:00",
+               libelle: "très élevé — défaut" });
+    await poser();
+    releve.reglages.eteintM = sm.className;
+    releve.reglages.eteintE = se.className;
+    // On rend la page telle qu'on l'a trouvee : tout ce qui se mesure apres (l'en-tete, la
+    // barre de saisie, la hauteur de la page) se mesure sur une page au repos.
+    for (const el of [...document.querySelectorAll("main > .g-modele, main > .g-effort")]) {
+      el.remove();
+    }
+    gel.remove();
   }
 
   releve.entete = document.querySelector("header").offsetHeight;
@@ -1332,6 +1385,40 @@ if (rt.replie && rt.replie.deploie) {
            `la pastille de l en-tête tient sur une ligne (${f.pastille.lignes})`);
     }
   }
+}
+
+// --- un reglage qui change se lit en haut, et nulle part ailleurs -------------------------
+// « Je ne veux pas cette information dans le chat ; a la limite, mets le modele en
+// surbrillance en haut. » Le marche n est tenu que si la surbrillance se VOIT — une couleur
+// qui ne change pas, ou un en-tete qui gagne un rang a 390 px, et on a retire la ligne sans
+// rien mettre a la place.
+for (const [ou, x] of [["au large", r.reglages], ["sur téléphone", rt.reglages]]) {
+  if (!x) { dire(false, `${ou} : les sélecteurs de réglage n ont pas pu être mesurés`); continue; }
+  dire(x.classeM === "ecart",
+       `${ou} : un modèle changé allume le sélecteur (classe « ${x.classeM} »)`);
+  dire(x.couleurM !== x.couleurAvant,
+       `${ou} : et la couleur change vraiment (${x.couleurAvant} → ${x.couleurM})`);
+  dire(x.classeE === "ecart",
+       `${ou} : l effort aussi (classe « ${x.classeE} »)`);
+  dire(x.enteteApres === x.enteteAvant,
+       `${ou} : sans pousser l en-tête sur un rang de plus (${x.enteteAvant} → ${x.enteteApres} px)`);
+  dire(x.modeleAffiche === 0,
+       `${ou} : et AUCUNE ligne « modèle » ne s affiche dans le flux (${x.modeleAffiche})`);
+  dire(x.lignesEnPlus === 2,
+       `${ou} : la ligne est posée quand même, recochable dans les filtres (${x.lignesEnPlus})`);
+  dire(x.effortAffiche === 1,
+       `${ou} : l effort, lui, reste lisible — il dit POURQUOI il bascule (${x.effortAffiche})`);
+  dire(/Opus 5/.test(x.titreM),
+       `${ou} : l infobulle nomme le modèle de départ (« ${x.titreM} »)`);
+  dire(x.eteintM === "" && x.eteintE === "",
+       `${ou} : revenu au réglage de départ, tout s éteint `
+       + `(« ${x.eteintM} », « ${x.eteintE} »)`);
+}
+if (rt.reglages) {
+  dire(rt.reglages.boiteM && rt.reglages.boiteM.h >= 22,
+       `sur téléphone : le sélecteur du modèle reste attrapable (${rt.reglages.boiteM.h} px)`);
+  dire(rt.reglages.pxM >= 12,
+       `sur téléphone : et son texte se lit (${rt.reglages.pxM} px)`);
 }
 
 fs.rmSync(dossier, { recursive: true, force: true });

@@ -1904,7 +1904,12 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #arreter:disabled{opacity:.35;cursor:default}
 #modele,#effort{background:var(--carte);color:var(--texte);border:1px solid var(--bord);
   border-radius:999px;padding:3px 8px;font-size:12px;font-family:inherit;cursor:pointer}
-#modele.temporaire{border-color:#8a6d1f;color:#e3b341}
+/* La surbrillance remplace la ligne dans le flux. Un réglage qui s'écarte de celui de la
+   session doit se VOIR sans rien lire : le sélecteur s'allume et le dit dans son infobulle.
+   Deux degrés, parce que les deux écarts ne coûtent pas la même chose — `ecart` tient tant
+   qu'on ne le change pas, `temporaire` se rend tout seul à la fin du tour. */
+#modele.ecart,#effort.ecart{border-color:#2f6f4f;color:#4ade80}
+#modele.temporaire,#effort.temporaire{border-color:#8a6d1f;color:#e3b341}
 /* Grisé pendant une tâche : le niveau d'effort est figé à la construction de la session, donc
    le changer impose de reconstruire le client — impossible sans tuer le travail en cours. */
 #effort:disabled{opacity:.4;cursor:not-allowed}
@@ -3293,8 +3298,15 @@ const GROUPES = [
     // ramènerait exactement le silence qu'on vient de corriger.
     { g: "tour",     lib: "tour",      quoi: "le bilan d'un tour : actions, durée, jetons, fenêtre",
       cache: true },
+    // Décoché par défaut. Cette ligne ne raconte pas le travail, elle raconte la décision
+    // de ne pas en parler tout de suite — « je garde ce bilan pour le dire avec la suite ».
+    // Elle s'intercale entre deux choses à lire, et ce qu'elle annonce est déjà dans le
+    // panneau des tâches de fond, en plus détaillé : qui tourne, depuis quand, et ce qu'il
+    // fait à cette seconde. Deux récits du même fait, dont un dans le flux de la
+    // conversation : c'est celui-là qui gêne.
     { g: "attente_fond", lib: "dit plus tard",
-      quoi: "un tour qui n'annonçait qu'une attente : gardé pour être dit avec la suite, en une seule écoute" },
+      quoi: "un tour qui n'annonçait qu'une attente : gardé pour être dit avec la suite, en une seule écoute",
+      cache: true },
     { g: "reprise_auto", lib: "reprise auto",
       quoi: "un tour coupé par une panne technique, reparti tout seul — sans rien te redemander" },
     { g: "contexte", lib: "contexte",  quoi: "la conversation compactée, et ce qu'elle pesait" },
@@ -3307,7 +3319,13 @@ const GROUPES = [
       cache: true },
     { g: "micro",      lib: "micro",       quoi: "ouverture et coupure du micro", cache: true },
     { g: "arret",      lib: "arrêt",       quoi: "arrêt du travail en cours" },
-    { g: "modele",     lib: "modèle",      quoi: "changement de modèle, permanent ou d'un tour" },
+    // Décoché par défaut : un changement de modèle est un RÉGLAGE, pas un moment de la
+    // conversation. Le plus fréquent est même invisible à qui le subit — un emprunt d'un
+    // tour se rend tout seul à la fin, et posait donc une ligne « opus 5 » en bas d'un
+    // échange que personne n'avait demandé à changer. L'information reste : le sélecteur
+    // en haut porte le modèle courant, et s'allume quand ce n'est pas celui de la session.
+    { g: "modele",     lib: "modèle",      quoi: "changement de modèle, permanent ou d'un tour — le sélecteur en haut le dit déjà",
+      cache: true },
     { g: "effort",     lib: "effort",      quoi: "changement du niveau d'effort" },
     { g: "permission", lib: "permission",  quoi: "une autorisation demandée, et ta réponse" },
   ]},
@@ -4327,8 +4345,9 @@ function ajouter(e) {
   }
   if (e.genre === "modele") {
     if (e.cle) selModele.value = e.cle;
-    selModele.className = e.temporaire ? "temporaire" : "";
-    selModele.title = (e.temporaire ? "temporaire, revient après ce tour — " : "") + ech(e.libelle);
+    if (e.cle && e.libelle) NOMS.modele.set(e.cle, e.libelle);
+    modeleTemporaire = !!e.temporaire;
+    majReglages();
   }
   // --- ce qui clôt ce qui tournait -------------------------------------------------
   if (e.genre === "partiel") battre("stt");
@@ -4390,6 +4409,7 @@ function ajouter(e) {
   if (e.genre === "effort" && e.cle) {
     selEffort.value = e.cle;
     effortTour = e.vers || e.libelle || e.cle;
+    majReglages();
     majMesureCogitation();
   }
   if (e.genre === "outil" && !e.passe) actions++;
@@ -4732,13 +4752,49 @@ const selModele = document.getElementById("modele");
 // de l'option choisie, et 250 px pour dire « tres eleve — defaut » ecrasait tout l'en-tete.
 // La nuance reste, en infobulle.
 const court = t => String(t).split(" — ")[0];
-function remplirModeles(liste, actuel) {
+// Ce avec quoi la session a démarré — publié par l'agent, pas deviné. C'est la référence de
+// l'écart : sans elle, « le modèle a changé » ne se dit qu'au moment du changement, donc dans
+// le flux, donc exactement là où on n'en veut pas.
+let modeleDefaut = "", effortDefaut = "", modeleTemporaire = false;
+const NOMS = { modele: new Map(), effort: new Map() };
+
+// Les changements de réglage ne passent plus par le flux : ils se lisent ICI, sur les deux
+// sélecteurs de l'en-tête. Un réglage qui s'écarte de celui de la session s'allume et le dit
+// dans son infobulle ; revenu au défaut, il s'éteint. C'est l'information que la ligne
+// « modèle » portait — à ceci près qu'elle la portait UNE fois, au passage, au milieu d'une
+// conversation, alors que la surbrillance la porte tant qu'elle est vraie.
+function majReglages() {
+  const nomM = NOMS.modele.get(selModele.value) || selModele.value;
+  const base = NOMS.modele.get(modeleDefaut) || modeleDefaut;
+  const ecartM = !!modeleDefaut && !!selModele.value && selModele.value !== modeleDefaut;
+  selModele.className = modeleTemporaire ? "temporaire" : (ecartM ? "ecart" : "");
+  selModele.title = (modeleTemporaire
+      ? "emprunté pour ce tour, revient à " + base + " ensuite — "
+      : ecartM ? "changé : la session a démarré sur " + base + " — "
+      : "modèle utilisé pour le travail — ") + nomM;
+
+  const nomE = NOMS.effort.get(selEffort.value) || selEffort.value;
+  const baseE = NOMS.effort.get(effortDefaut) || effortDefaut;
+  const ecartE = !!effortDefaut && !!selEffort.value && selEffort.value !== effortDefaut;
+  selEffort.className = ecartE ? "ecart" : "";
+  // Le verrou pendant un tour passe devant : c'est la réponse à « pourquoi ce menu ne
+  // s'ouvre pas », et elle est plus urgente que l'écart, qui se voit à la couleur.
+  selEffort.title = (selEffort.disabled
+      ? "tâche en cours — l'effort ne peut changer qu'entre deux tâches ; "
+      : "")
+    + (ecartE ? "changé : la session a démarré sur " + baseE + " — " : "niveau d'effort — ")
+    + nomE;
+}
+
+function remplirModeles(liste, actuel, defaut) {
   selModele.innerHTML = liste.map(m =>
     `<option value="${ech(m.cle)}" title="${ech(m.libelle)}">${ech(court(m.libelle))}</option>`
   ).join("");
+  NOMS.modele.clear();
+  for (const m of liste) NOMS.modele.set(m.cle, m.libelle);
   if (actuel) selModele.value = actuel;
-  const choisi = liste.find(m => m.cle === actuel);
-  if (choisi) selModele.title = "modèle utilisé pour le travail — " + choisi.libelle;
+  if (defaut) modeleDefaut = defaut;
+  majReglages();
 }
 selModele.onchange = () => { envoyerCmd({ cmd: "modele", cle: selModele.value }); };
 
@@ -4747,13 +4803,15 @@ selModele.onchange = () => { envoyerCmd({ cmd: "modele", cle: selModele.value })
 // figé à la construction de la session — donc le sélecteur se verrouille pendant le travail
 // plutôt que d'accepter un clic qui n'aurait aucun effet.
 const selEffort = document.getElementById("effort");
-function remplirEfforts(liste, actuel) {
+function remplirEfforts(liste, actuel, defaut) {
   selEffort.innerHTML = liste.map(e =>
     `<option value="${ech(e.cle)}" title="${ech(e.libelle)}">${ech(court(e.libelle))}</option>`
   ).join("");
+  NOMS.effort.clear();
+  for (const e of liste) NOMS.effort.set(e.cle, e.libelle);
   if (actuel) selEffort.value = actuel;
-  const choisi = liste.find(e => e.cle === actuel);
-  if (choisi) selEffort.title = "niveau d'effort — " + choisi.libelle;
+  if (defaut) effortDefaut = defaut;
+  majReglages();
 }
 selEffort.onchange = () => { envoyerCmd({ cmd: "effort", cle: selEffort.value }); };
 
@@ -4774,7 +4832,7 @@ function majTravail() {
     btnStop.disabled = true;
     if (minuteur) { clearInterval(minuteur); minuteur = null; }
     selEffort.disabled = false;
-    selEffort.title = "niveau d'effort de réflexion";
+    majReglages();
     majCogitation();
     return;
   }
@@ -4798,7 +4856,7 @@ function majTravail() {
   pilTravail.style.display = "inline-block";
   btnStop.disabled = false;
   selEffort.disabled = true;
-  selEffort.title = "tâche en cours — l'effort ne peut changer qu'entre deux tâches";
+  majReglages();
   majCogitation();
 }
 // --- le bandeau de cogitation -----------------------------------------------------------
@@ -5793,8 +5851,8 @@ function recevoir(e, etat = false) {
     // de plus dans le fil qu'on ne lit pas, pour annoncer une chose faite exactement pour
     // ne plus dependre de ce fil. Seule la pastille bouge.
     if (e.genre === "propositions") { chargerProps(); return; }
-    if (e.genre === "modeles") { remplirModeles(e.liste || [], e.actuel); return; }
-    if (e.genre === "efforts") { remplirEfforts(e.liste || [], e.actuel); return; }
+    if (e.genre === "modeles") { remplirModeles(e.liste || [], e.actuel, e.defaut); return; }
+    if (e.genre === "efforts") { remplirEfforts(e.liste || [], e.actuel, e.defaut); return; }
     // Plus rien ne part tout seul : le delai d'envoi et le mode « retenir » ne pilotent
     // plus rien ici. Ils arrivent encore — une session ouverte avant cette version les
     // publie — et on les avale sans bruit plutot que de les laisser tomber dans le flux.

@@ -101,6 +101,22 @@ def l_etat_dit_le_couple_courant():
     dire(config.etat_efforts("inventé")["actuel"] == config.WORKER_EFFORT,
          "un niveau inconnu retombe sur celui du lancement")
 
+    # Ce qui serait cassé pour moi sans ces quatre-là : le sélecteur en haut de la page ne
+    # pourrait plus dire « ce n'est pas le réglage habituel ». Il le devinait, en retenant le
+    # premier modèle vu ; une page rechargée après un changement retenait donc le modèle
+    # CHANGÉ comme référence, et n'allumait plus rien — exactement au moment où l'écart
+    # compte. C'est la seule information que la ligne « modèle » du flux portait encore, et
+    # elle a quitté le flux.
+    print("\n=== le réglage de DÉPART voyage à côté du réglage courant ===")
+    dire(e["defaut"] == config.cle_du_modele(config.WORKER_MODEL),
+         f"l'état des modèles dit sur quoi la session a démarré ({e['defaut']})")
+    dire(config.etat_modeles("claude-fable-5-1")["defaut"] == e["defaut"],
+         "et ce défaut ne bouge pas quand le modèle courant change")
+    dire(f["defaut"] == config.WORKER_EFFORT,
+         f"l'état des efforts aussi ({f['defaut']})")
+    dire(config.etat_efforts("inventé")["defaut"] == config.WORKER_EFFORT,
+         "même quand le niveau courant est illisible")
+
 
 # ─── TI : l'agent republie son état quand il change ─────────────────────────
 
@@ -124,6 +140,10 @@ def changer_de_modele_republie_l_etat():
         dire(etat is not None, "un état « modeles » est republié")
         dire(etat and etat["actuel"] == "haiku",
              f"et il porte le NOUVEAU modèle ({etat and etat['actuel']})")
+        # L'état est rejoué à la reconnexion : c'est par lui, et par lui seul, qu'une page
+        # rechargée au milieu d'une session sait qu'elle tourne hors du réglage de départ.
+        dire(etat and etat["defaut"] == config.cle_du_modele(config.WORKER_MODEL),
+             f"et le réglage de départ reste à côté ({etat and etat['defaut']})")
         dire(w._tableau.dernier("modele") is not None,
              "l'événement d'instant continue d'exister — la page l'écoute au vol")
 

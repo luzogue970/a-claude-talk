@@ -87,16 +87,22 @@ dire(new Set(tousGenres.map(e => e.g)).size === tousGenres.length,
 
 // Le defaut : les genres qui repetent ou qui bruitent sont decoches.
 const caches = tousGenres.filter(e => e.cache).map(e => e.g).sort();
-// Huit genres, et chacun pour une raison differente : le journal technique et l etat du micro
+// Dix genres, et chacun pour une raison differente : le journal technique et l etat du micro
 // changent souvent sans rien raconter de la conversation ; la transcription en cours et le
 // texte retenu sont deja SOUS LES YEUX dans la barre de saisie, donc la ligne du flux ne fait
 // que les repeter au moment le plus charge ; la sortie des outils est simplement enorme.
-// Les trois derniers sont la machinerie : le bilan chiffre d un tour, les ordres executes ici
-// (« micro mis en veille apres 20 min de silence »), et ce que le harnais s insere a lui-meme.
+// Puis la machinerie : le bilan chiffre d un tour, les ordres executes ici (« micro mis en
+// veille apres 20 min de silence »), et ce que le harnais s insere a lui-meme.
+// Les deux derniers sont des RECITS DE LA MACHINE SUR ELLE-MEME, et c est pire : « modele »
+// raconte un reglage que le selecteur du haut porte deja (et dont le cas le plus frequent,
+// l emprunt d un tour, se rend tout seul — une ligne pour un changement que personne n avait
+// demande), « attente_fond » raconte la decision de ne pas parler tout de suite, alors que ce
+// qu elle attend est deja dans le panneau des taches de fond, en plus detaille.
 // Sur un telephone ils s intercalent entre deux choses a lire sans rien apprendre a qui ecoute.
 // Tous restent disponibles dans les filtres, pour relire apres coup.
 dire(JSON.stringify(caches) === JSON.stringify(
-       ['dictee', 'log', 'micro', 'ordre', 'partiel', 'resultat', 'systeme', 'tour']),
+       ['attente_fond', 'dictee', 'log', 'micro', 'modele', 'ordre', 'partiel', 'resultat',
+        'systeme', 'tour']),
      'decoches par defaut : ' + caches.join(', '));
 dire(!actifs.has('dictee'), 'le texte retenu n apparait pas dans le flux au demarrage');
 dire(tousGenres.some(e => e.g === 'dictee'),
@@ -213,6 +219,61 @@ debutTravail = Date.now(); majTravail();
 dire(selEffort.disabled === true, 'tache en cours : selecteur verrouille');
 debutTravail = null; majTravail();
 dire(selEffort.disabled === false, 'tache finie : selecteur rendu');
+
+// ---- un reglage se lit EN HAUT, il ne s intercale pas dans la lecture ---------------------
+// Ce qui serait casse pour moi : je relis une conversation et je tombe, en bas d un echange,
+// sur une ligne « Opus 5 » que je n ai jamais demandee — c est un emprunt d un tour qui s est
+// rendu tout seul. Elle ne m apprend rien au moment ou elle passe, et elle prend la place
+// d une chose a lire. L information reste, mais la ou elle dure : le selecteur du haut.
+titre('modele et effort : en surbrillance en haut, pas une ligne dans le chat');
+remplirModeles([{ cle: 'opus', libelle: 'Opus 5' }, { cle: 'haiku', libelle: 'Haiku 5.5' },
+                { cle: 'fable', libelle: 'Fable 5.2' }], 'opus', 'opus');
+dire(selModele.className === '',
+     'au demarrage le modele est celui de la session : rien ne s allume');
+
+emettre({ genre: 'modele', cle: 'haiku', libelle: 'Haiku 5.5', temporaire: true });
+dire(selModele.value === 'haiku', 'le selecteur du haut porte le modele courant');
+dire(selModele.className === 'temporaire', 'un emprunt d un tour s allume en « temporaire »');
+dire(/revient à Opus 5/.test(selModele.title),
+     'et l infobulle dit vers quoi ca revient : ' + selModele.title);
+
+const ligneModele = dernier;
+dire(ligneModele.dataset.g === 'modele', 'la ligne existe toujours dans le flux');
+dire(!actifs.has('modele') && ligneModele.style.display === 'none',
+     'mais elle n est pas affichee : decoche n est pas supprime, et le chat reste propre');
+
+emettre({ genre: 'modele', cle: 'opus', libelle: 'Opus 5', temporaire: false });
+dire(selModele.className === '',
+     'le modele rendu a la fin du tour eteint la surbrillance — rien a lire, rien a faire');
+
+emettre({ genre: 'modele', cle: 'fable', libelle: 'Fable 5.2', temporaire: false });
+dire(selModele.className === 'ecart',
+     'un changement qui DURE s allume autrement : lui ne se rendra pas tout seul');
+dire(/Opus 5/.test(selModele.title),
+     'et dit sur quoi la session avait demarre : ' + selModele.title);
+
+// L effort : meme reference, meme surbrillance. La liste garde les quatre cles des sections
+// suivantes — une option absente ferait retomber `value` a vide, et le test d apres echouerait
+// pour une raison qui n a rien a voir avec lui.
+remplirEfforts([{ cle: 'low', libelle: 'minimal' }, { cle: 'high', libelle: 'eleve' },
+                { cle: 'xhigh', libelle: 'tres eleve' }, { cle: 'max', libelle: 'maximum' }],
+               'high', 'high');
+dire(selEffort.className === '', 'l effort de depart ne s allume pas non plus');
+emettre({ genre: 'effort', cle: 'max', libelle: 'maximum' });
+dire(selEffort.className === 'ecart', 'un effort qui s ecarte du depart s allume');
+dire(/eleve/.test(selEffort.title), 'et nomme le niveau de depart : ' + selEffort.title);
+emettre({ genre: 'effort', cle: 'high', libelle: 'eleve' });
+dire(selEffort.className === '', 'revenu au depart, il s eteint');
+
+// Le verrou pendant un tour passe devant l ecart : c est la reponse a « pourquoi ce menu ne
+// s ouvre pas », et elle est plus urgente qu une couleur.
+emettre({ genre: 'effort', cle: 'max', libelle: 'maximum' });
+debutTravail = Date.now(); majTravail();
+dire(/tâche en cours/.test(selEffort.title),
+     'pendant un tour, l infobulle explique d abord le verrou : ' + selEffort.title);
+dire(selEffort.className === 'ecart', 'sans eteindre l ecart, qui reste vrai');
+debutTravail = null; majTravail();
+emettre({ genre: 'effort', cle: 'high', libelle: 'eleve' });
 
 // ---- cout d un tour ---------------------------------------------------------------------
 titre('ecart de fenetre accroche au tour');
