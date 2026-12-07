@@ -1970,14 +1970,17 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
   border:1px solid var(--bord);border-radius:999px;padding:2px 12px;font-size:11.5px;
   cursor:pointer;font-family:inherit}
 .famille .tout-rien button:hover{border-color:#4b5563;color:var(--texte)}
-main{padding:14px 16px calc(var(--barre) + 30px);max-width:1100px;margin:0 auto}
+/* La place reservee a la barre de saisie est portee par le BODY, pas par le flux : le
+   panneau des taches de fond vient APRES le flux, et une reserve posee sur le flux le
+   laissait sous la barre — c'est-a-dire invisible a l'endroit precis ou l'on arrive. */
+main{padding:14px 16px 0;max-width:1100px;margin:0 auto}
 
 /* Écrire au lieu de parler. Utile quand le micro est coupé, quand le mot est trop
    technique pour être dicté proprement, ou quand quelqu'un dort à côté. */
 /* La barre respire : 18 px sous le champ plutot que le bord de l'ecran. Collee en bas, elle
    donnait l'impression d'une fenetre coupee — et sur un portable, la zone la plus basse est
    celle qu'on atteint le moins bien. */
-body{overflow-x:hidden}
+body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 /* Le bandeau de lecture. Pose juste au-dessus de la barre de saisie, assez haut pour se
    toucher sans viser : des cibles de 48 px, c'est la taille d'un pouce, et c'est la mesure
    qui compte ici — on appuie en marchant, en reunion, une main occupee.
@@ -2642,8 +2645,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 /* 13,5 px, pas « .86em ». C'est le panneau qu'on vient lire quand on se demande ce qui
    tourne, et il se lit dans la main : la regle du projet dit 13 px au minimum pour ce qui
    se lit, et une taille relative le faisait descendre a 11 sans que personne le mesure. */
+/* Borne en hauteur : au bas du flux, un workflow de douze agents aux chemins deplies
+   pousserait le dernier message hors de l'ecran — le panneau mangerait precisement ce
+   qu'il est venu accompagner. Au-dela, il defile dans lui-meme. */
 #fond-detail{margin:6px 10px 0;padding:7px 10px;border:1px solid var(--permission);
-  border-radius:8px;background:#8957e514;font-size:13.5px;line-height:1.5}
+  border-radius:8px;background:#8957e514;font-size:13.5px;line-height:1.5;
+  max-height:42vh;overflow-y:auto;overscroll-behavior:contain}
 #fond-detail small{font-size:12px}
 /* Ce que le workflow FAIT, sur sa propre ligne et en pleine largeur. A cote du nom, un
    sommaire de cent soixante caracteres tombait en colonne sur un telephone — le defaut
@@ -2854,7 +2861,8 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      journal pleine largeur. A 10 px de gouttiere il restait donc UN pixel entre une bulle
      et le bord de l'ecran, et zero en dessous de 420 px : le texte semblait sortir de la
      page. Les bulles ne remontent plus, et la gouttiere a de quoi respirer. */
-  #flux { padding: 10px 14px calc(var(--barre) + 24px); }
+  #flux { padding: 10px 14px 0; }
+  body { padding-bottom: calc(var(--barre) + 24px); }
   .ev .corps pre, .ev .corps code { font-size: 12px; max-width: 100%; overflow-x: auto;
                                     white-space: pre-wrap; overflow-wrap: anywhere; }
   .lecture button { min-height: 32px; padding: 4px 12px; }
@@ -2958,7 +2966,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      qu'on corrige : on la laisse, seule, et sans son libelle. */
   header #activite:has(.fond) { display: flex; }
   header #activite .act:not(.fond) { display: none; }
-  #flux { padding-bottom: calc(var(--barre) + 16px); }
+  body { padding-bottom: calc(var(--barre) + 16px); }
   #saisie { max-height: 28vh; }
 }
 </style></head><body>
@@ -3067,11 +3075,16 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     </span>
   </div>
 </header>
+<main id="flux"></main>
 <!-- Ce que chaque tache de fond fait, et pour un workflow, ses agents un par un. Sur un
      telephone le survol n'existe pas : c'est le toucher sur la pastille qui ouvre ce
-     panneau, et il se referme seul quand plus rien ne tourne. -->
+     panneau, et il se referme seul quand plus rien ne tourne.
+     APRES le flux, et c'est tout l'objet du correctif du 7 decembre 2026. Pose sous
+     l'en-tete, il vivait en haut du DOCUMENT : des qu'on lisait autre chose que le debut
+     de la conversation il etait hors de l'ecran, derriere l'historique — c'est-a-dire
+     tout le temps, puisqu'on vit en bas, sur le dernier message. Ici il est la ou le
+     regard est deja quand on arrive au plus recent. -->
 <div id="fond-detail" hidden></div>
-<main id="flux"></main>
 <button id="bas">↓ suivre</button>
 <!-- Pendant une lecture, c'est la seule chose qu'on cherche. Le bandeau se pose AU-DESSUS
      de la barre de saisie et couvre le flux : couvrir du texte est le prix, et il est
@@ -4151,6 +4164,14 @@ function majFondDetail() {
   }).join("");
   zoneFond.hidden = false;
   battreChrono();
+  // Le panneau est sous le dernier message : il pousse le bas du document. Sans ca, un
+  // workflow qui demarre pendant qu'on suit la conversation s'ouvre SOUS l'ecran, et on
+  // ne voit rien de ce qu'on vient d'ajouter. Rien ne bouge si l'on a deja remonte le fil :
+  // « suivre » est faux des le premier geste de defilement.
+  if (typeof suivre !== "undefined" && suivre
+      && typeof window !== "undefined" && window.scrollTo) {
+    window.scrollTo(0, document.body.scrollHeight);
+  }
 }
 
 // « depuis 3 min » n'avance que si quelque chose le fait avancer. Calcule au rendu, l'age

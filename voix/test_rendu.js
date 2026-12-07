@@ -641,6 +641,25 @@ setTimeout(async () => {
         }),
         pastille: m(document.querySelector("#activite .act.fond")),
       };
+      // Ou il EST dans la page, et pas seulement de quoi il a l air. C est tout l objet du
+      // correctif du 7 decembre : pose sous l en-tete, il vivait en haut du document, donc
+      // hors de l ecran des qu on lisait le dernier message — c est-a-dire toujours.
+      // On se place donc la ou l on vit, tout en bas, et on verifie qu il s y voit en entier.
+      const zflux = document.getElementById("flux");
+      const avant = scrollY;
+      window.scrollTo(0, document.body.scrollHeight);
+      await poser();
+      const bf2 = zf.getBoundingClientRect();
+      const bsaisie = document.getElementById("saisie-barre");
+      const hb = bsaisie ? bsaisie.getBoundingClientRect().top : innerHeight;
+      releve.fond.apresFlux = !!(zflux
+        && (zflux.compareDocumentPosition(zf) & Node.DOCUMENT_POSITION_FOLLOWING));
+      // Negatif ou nul : le panneau finit AU-DESSUS de la barre de saisie, donc rien de lui
+      // n est couvert a l endroit meme ou l on arrive.
+      releve.fond.couvert = Math.round(bf2.bottom - hb);
+      releve.fond.hautVisible = Math.round(bf2.top);
+      window.scrollTo(0, avant);
+      await poser();
       tachesFond = []; fondOuvert = false;
       majActivite();
       await poser();
@@ -1348,6 +1367,16 @@ if (rt.replie && rt.replie.deploie) {
          `et prend la largeur au lieu de se serrer (${f.w} px sur ${f.page})`);
     dire(f.h <= f.vue * 0.75,
          `sans manger l écran en hauteur (${f.h} px sur ${f.vue})`);
+    // « Il s affiche tout en haut de la conversation, derriere l historique, alors que je
+    // veux le voir quand j arrive au plus recent. » Deux faits, et il faut les deux : il
+    // vient apres le flux dans le document, ET il se voit en entier une fois en bas.
+    dire(f.apresFlux,
+         "il est posé après la conversation, pas au-dessus de l historique");
+    dire(typeof f.couvert === "number" && f.couvert <= 0,
+         `et au dernier message il se voit en entier, la barre de saisie n en couvre rien `
+         + `(${f.couvert} px)`);
+    dire(typeof f.hautVisible === "number" && f.hautVisible >= 0,
+         `son début aussi est dans l écran (${f.hautVisible} px du haut)`);
     for (const [quoi, x, mini, max] of [["le nom du workflow", f.nom, 13, 1],
                                         ["ce qu il fait", f.cible, 13, 4],
                                         ["son avancement", f.compte, 12, 2]]) {

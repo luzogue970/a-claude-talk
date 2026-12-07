@@ -3561,6 +3561,32 @@ dire(panneauFond.hidden === false,
      'et le workflow suivant, lui, rouvre le panneau : le refus portait sur l autre');
 fondOuvert = false; fondRefuse = false; tachesFond = []; majActivite();
 
+// ---- le panneau vit SOUS le dernier message, plus au-dessus de l historique -------------
+// « Il s affiche tout en haut de la conversation, derriere l historique, alors que je veux
+// le voir quand j arrive au plus recent. » Pose sous l en-tete, il etait en haut du
+// DOCUMENT : hors de l ecran des qu on lisait autre chose que le debut de la conversation.
+// Deplace apres le flux, il pousse le bas du document — et il faut donc l y suivre, sinon
+// il s ouvre SOUS l ecran et on ne voit rien de ce qui vient d arriver.
+titre('le panneau du fond s ouvre en bas, et la page l y suit');
+const demarrer = (id) => emettre({ genre: 'fond', taches: [{ id, nom: 'Workflow',
+  cible: 'Revue en six angles', depuis: Date.now() / 1000, agents: [] }] });
+tachesFond = []; fondOuvert = false; majActivite();
+document.body.scrollHeight = 4000; window.scrollTo(0, 0); suivre = true;
+demarrer('w3');
+dire(window.scrollY === 4000,
+     'un workflow qui démarre ramène au bas, là où le panneau s ouvre (scrollY ' + window.scrollY + ')');
+// Mais pas si je suis remonte dans l historique : me ramener de force au bas pendant que je
+// relis est pire que de laisser le panneau hors de l ecran.
+emettre({ genre: 'fond', taches: [] });
+tachesFond = []; fondOuvert = false; majActivite();
+window.scrollTo(0, 120); suivre = false;
+demarrer('w4');
+dire(window.scrollY === 120,
+     'mais pas pendant que je relis l historique (scrollY ' + window.scrollY + ')');
+suivre = true;
+emettre({ genre: 'fond', taches: [] });
+tachesFond = []; fondOuvert = false; majActivite();
+
 // ---- les delegues : qui travaille, et sur quoi -----------------------------------------
 // Le SDK remonte les appels d outils d un sous-agent avec `parent_tool_use_id`, et la page
 // n en faisait rien : une ligne « Agent · explorer les tests » puis le silence, pendant que
