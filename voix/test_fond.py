@@ -19,6 +19,7 @@ s'éteindrait trop tôt, ce qui est pire : on croit le travail fini.
 Le dernier bloc est un test fonctionnel : de vrais messages du SDK traversent la vraie boucle
 de drainage, du lancement jusqu'à la notification qui arrive un tour plus tard.
 """
+import json
 import asyncio
 import os
 import sys
@@ -297,6 +298,54 @@ def les_agents_d_un_workflow_se_lisent_dans_son_journal():
          "un journal vide ou illisible ne donne aucun agent, sans erreur")
 
 
+def ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript():
+    print("\n=== ce qu'un agent de workflow fait, lu a la fin de son transcript ===")
+    import tempfile
+    from worker import fait_de_l_agent
+
+    def ligne(nom, args):
+        return json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t", "name": nom, "input": args}]}}) + "\n"
+
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "agent-a1.jsonl"
+        f.write_text(
+            json.dumps({"type": "user", "message": {"role": "user", "content": "va"}}) + "\n"
+            + ligne("Read", {"file_path": "/x/y/config.py"})
+            + ligne("Bash", {"description": "lancer la suite complète"}),
+            encoding="utf-8")
+        fait, combien = fait_de_l_agent(f)
+        dire(fait == "Bash · lancer la suite complète",
+             f"la DERNIÈRE action est celle qu'on affiche : {fait!r}")
+        dire(combien == 2, f"et le nombre d'outils appelés est compté : {combien}")
+
+        # Un agent qui vient de démarrer n'a pas encore de fichier. Cette lecture est un
+        # agrément : si elle jette, elle emporte le suivi du workflow avec elle, et on
+        # perd la seule chose qui disait que quelque chose tournait.
+        vide, zero = fait_de_l_agent(Path(d) / "agent-jamais-vu.jsonl")
+        dire((vide, zero) == ("", 0), "un transcript absent ne dit rien, et ne lève rien")
+
+        # Le défaut qu'on évite : 4 Mo relus toutes les deux secondes, pour six agents, sur
+        # une machine qui a 4,7 Go. Même leçon que `rejouer_session` — on lit la FIN, et la
+        # première ligne du budget, coupée en deux par la position de départ, est jetée.
+        gros = Path(d) / "agent-a2.jsonl"
+        gros.write_text(ligne("Read", {"file_path": "vieux.py"}) * 400
+                        + ligne("Grep", {"pattern": "def", "path": "/a/voix"}),
+                        encoding="utf-8")
+        fait, combien = fait_de_l_agent(gros, octets=2048)
+        dire(fait == "Grep · def dans voix",
+             f"sur un gros transcript, la dernière action reste juste : {fait!r}")
+        dire(0 < combien < 400,
+             f"et le compte est celui de la fenêtre lue, pas du fichier ({combien})")
+
+        # Une ligne illisible n'est pas une erreur : c'est une ligne en cours d'écriture.
+        casse = Path(d) / "agent-a3.jsonl"
+        casse.write_text('{"type":"assistant","message":{"content":[{"type":"tool_use"'
+                         + "\n" + ligne("Write", {"file_path": "neuf.py"}), encoding="utf-8")
+        dire(fait_de_l_agent(casse) == ("Write · neuf.py", 1),
+             "une ligne coupée au milieu est relue plus tard, pas fatale")
+
+
 def le_workflow_montre_ses_agents_puis_s_eteint():
     print("\n=== fonctionnel : je vois les agents du workflow tourner, puis finir ===")
     import tempfile
@@ -305,6 +354,12 @@ def le_workflow_montre_ses_agents_puis_s_eteint():
         journal = Path(d) / "journal.jsonl"
         journal.write_text('{"type":"launched"}\n{"type":"started","key":"k1","agentId":"a1",'
                            '"label":"veille:snapchat","phase":"Veille"}\n', encoding="utf-8")
+        # Le transcript de l'agent, à côté du journal : c'est là, et là seulement, que se
+        # lit ce qu'il fait. Le journal ne porte qu'un libellé posé au démarrage.
+        (Path(d) / "agent-a1.jsonl").write_text(json.dumps(
+            {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t1", "name": "Read",
+                 "input": {"file_path": "/src/camera.ts"}}]}}) + "\n", encoding="utf-8")
         w = neuf()
         w.PAS_SUIVI = 0.05
 
@@ -328,6 +383,14 @@ def le_workflow_montre_ses_agents_puis_s_eteint():
             agents = w._tableau.dernier("fond")["taches"][0]["agents"]
             dire([a["nom"] for a in agents] == ["veille:snapchat"],
                  f"la page sait déjà quel agent tourne : {[a['nom'] for a in agents]}")
+            # Le sommaire du CLI plutôt que l'argument de l'outil : l'argument est le
+            # SCRIPT, et « export const meta = {} » ne dit pas ce que le workflow fait.
+            dire(w._tableau.dernier("fond")["taches"][0]["cible"] == "veille",
+                 "et à quoi sert ce workflow, dit par son sommaire, pas par son script")
+            dire(agents[0]["depuis"] > 0,
+                 "l'agent est daté — le journal du CLI, lui, n'horodate rien")
+            dire(agents[0]["fait"] == "Read · camera.ts",
+                 f"et la page dit ce qu'il fait à cette seconde : {agents[0]['fait']!r}")
 
             # L'orchestration avance : un agent finit, un autre démarre.
             with journal.open("a", encoding="utf-8") as f:
@@ -339,6 +402,11 @@ def le_workflow_montre_ses_agents_puis_s_eteint():
             dire([(a["nom"], a["etat"]) for a in agents]
                  == [("veille:snapchat", "fini"), ("mesure:snap", "en cours")],
                  "sans rien demander, la page voit le premier fini et le second en cours")
+            # Un agent fini garde sa dernière action. Relire son transcript ne dirait plus
+            # rien de neuf, et une ligne qui se vide en arrivant au bout se lit comme une
+            # perte — alors que c'est l'inverse qui vient de se produire.
+            dire(agents[0]["fait"] == "Read · camera.ts",
+                 f"et celui qui a fini garde ce qu'il a fait en dernier : {agents[0]['fait']!r}")
 
             # Tour 2 : la notification de fin arrive, un tour plus tard.
             w.client = FauxClient([
@@ -526,6 +594,7 @@ def main():
     un_outil_ordinaire_traverse_sans_rien_allumer()
     un_agent_delegue_s_allume_sans_le_drapeau()
     les_agents_d_un_workflow_se_lisent_dans_son_journal()
+    ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript()
     le_workflow_montre_ses_agents_puis_s_eteint()
     un_tour_relance_par_une_tache_de_fond_rallume_le_travail()
     un_message_qui_traine_apres_un_arret_ne_rallume_rien()

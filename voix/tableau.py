@@ -135,7 +135,15 @@ def resume_du_fond(etat: dict) -> dict:
         "quoi": [
             {"nom": bout(t.get("nom")) or "tâche", "cible": bout(t.get("cible")),
              "depuis": nombre(t.get("depuis")), "agents": len(ses_agents(t)),
-             "actifs": sum(1 for a in ses_agents(t) if a.get("etat") == "en cours")}
+             "actifs": sum(1 for a in ses_agents(t) if a.get("etat") == "en cours"),
+             # Ou en est l'orchestration. « Verify » apres « Review » dit que la moitie du
+             # travail est derriere ; aucun compte d'agents ne le dit, et c'est la seule
+             # chose qui distingue un workflow qui avance d'un workflow qui tourne en rond
+             # depuis vingt minutes. Les phases OUVERTES, pas « la » phase : un pipeline
+             # verifie le premier angle pendant que le deuxieme cherche encore.
+             "phase": " + ".join(dict.fromkeys(
+                 bout(a.get("phase")) for a in ses_agents(t)
+                 if a.get("etat") == "en cours" and a.get("phase")))[:FOND_TEXTE_MAX]}
             for t in taches[:FOND_DETAIL_MAX]
         ],
         "qui": [
@@ -2609,8 +2617,16 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 /* La pastille se touche : au survol le detail est dans l'infobulle, mais un telephone n'a
    pas de survol, et c'est la qu'on regarde le plus souvent ce qui tourne. */
 .act.fond{cursor:pointer}
-#fond-detail{margin:6px 10px 0;padding:6px 10px;border:1px solid var(--permission);
-  border-radius:8px;background:#8957e514;font-size:.86em;line-height:1.5}
+/* 13,5 px, pas « .86em ». C'est le panneau qu'on vient lire quand on se demande ce qui
+   tourne, et il se lit dans la main : la regle du projet dit 13 px au minimum pour ce qui
+   se lit, et une taille relative le faisait descendre a 11 sans que personne le mesure. */
+#fond-detail{margin:6px 10px 0;padding:7px 10px;border:1px solid var(--permission);
+  border-radius:8px;background:#8957e514;font-size:13.5px;line-height:1.5}
+#fond-detail small{font-size:12px}
+/* Ce que le workflow FAIT, sur sa propre ligne et en pleine largeur. A cote du nom, un
+   sommaire de cent soixante caracteres tombait en colonne sur un telephone — le defaut
+   mesure le 30 novembre, et il se reproduit partout ou un texte long partage une ligne. */
+#fond-detail .cible{display:block;opacity:.92;margin-top:1px}
 #fond-detail .tache+.tache{margin-top:6px;padding-top:6px;border-top:1px solid #ffffff14}
 #fond-detail ul{margin:2px 0 0;padding-left:16px}
 #fond-detail li.encours{color:#d2b7ff}
@@ -2623,9 +2639,23 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   padding:4px 0;color:inherit;font:inherit;cursor:pointer}
 #fond-detail .agent+.agent,#fond-detail .agent+.tache,#fond-detail .tache+.agent{
   margin-top:6px;padding-top:6px;border-top:1px solid #ffffff14}
-#fond-detail .agent .fait{display:block;color:#d2b7ff;
+#fond-detail .fait{display:block;color:#d2b7ff;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#fond-detail .agent .fait::before{content:"↳ ";opacity:.6}
+#fond-detail .fait::before{content:"↳ ";opacity:.6}
+/* L'avancement d'un workflow, en une barre de 4 px. Six agents dont trois ont fini, ca se
+   lit d'un coup d'oeil ; la meme chose ecrite « 3/6 » demande de s'arreter dessus. Elle
+   tient a 390 px parce qu'elle prend la largeur qu'on lui donne, pas celle de son contenu. */
+#fond-detail .avance{height:4px;border-radius:2px;background:#ffffff1a;margin:5px 0 3px;
+  overflow:hidden}
+#fond-detail .avance i{display:block;height:100%;background:var(--permission);
+  transition:width .4s ease}
+#fond-detail .compte{opacity:.85}
+/* La phase en cours. C'est elle qui dit OU EN EST l'orchestration — « Verify » apres
+   « Review » veut dire que la moitie du travail est derriere, et aucun compte d'agents ne
+   le dit. */
+#fond-detail .compte .phase{color:#d2b7ff;font-weight:600}
+#fond-detail li{margin-top:3px}
+#fond-detail li b{font-weight:600}
 #fond-detail .agent .plie{float:right;opacity:.5;margin-left:8px}
 #fond-detail .chemin{margin:4px 0 0;padding-left:16px;opacity:.75}
 #fond-detail .chemin li{list-style:"· ";white-space:nowrap;overflow:hidden;
@@ -4042,15 +4072,39 @@ function majFondDetail() {
       + chemin + '</button>';
   }).join("");
   zoneFond.innerHTML = blocsAgents + tachesFond.map(t => {
-    const agents = (t.agents || []).map(a => {
+    const tous = t.agents || [];
+    const finis = tous.filter(a => a.etat === "fini").length;
+    const rates = tous.filter(a => a.etat === "échoué").length;
+    const vivants = tous.filter(a => a.etat === "en cours");
+    // Les phases OUVERTES, pas « la » phase : un workflow en pipeline verifie les resultats
+    // du premier angle pendant que le deuxieme cherche encore. N'en nommer qu'une ferait
+    // croire que le reste attend.
+    const phases = [...new Set(vivants.map(a => a.phase).filter(Boolean))];
+    const barre = tous.length
+      ? '<div class="avance"><i style="width:'
+        + Math.round(100 * finis / tous.length) + '%"></i></div>'
+        + '<div class="compte">' + finis + ' fini' + (finis > 1 ? 's' : '')
+        + ' · ' + vivants.length + ' en cours'
+        + (rates ? ' · ' + rates + ' échoué' + (rates > 1 ? 's' : '') : '')
+        + ' · ' + tous.length + ' agents'
+        + (phases.length ? ' · <span class="phase">'
+            + phases.map(ech).join(" + ") + '</span>' : '')
+        + '</div>'
+      : "";
+    const agents = tous.map(a => {
       const classe = a.etat === "fini" ? "fini" : a.etat === "échoué" ? "echoue" : "encours";
-      return '<li class="' + classe + '">' + ech(a.nom)
+      const compte = a.combien ? ' · ' + a.combien + (a.combien > 1 ? ' actions' : ' action') : "";
+      return '<li class="' + classe + '"><b>' + ech(a.nom) + '</b>'
         + (a.phase ? ' <small>' + ech(a.phase) + '</small>' : '')
-        + ' <small>' + ech(a.etat) + '</small></li>';
+        + ' <small>' + ech(a.etat === "en cours" ? depuisTexte(a.depuis) : a.etat)
+        + compte + '</small>'
+        + (a.fait ? '<span class="fait">' + ech(a.fait) + '</span>' : '')
+        + '</li>';
     }).join("");
     return '<div class="tache"><b>' + ech(t.nom || "tâche") + '</b>'
-      + (t.cible ? ' · ' + ech(t.cible) : '') + ' <small>' + depuisTexte(t.depuis) + '</small>'
-      + (agents ? '<ul>' + agents + '</ul>' : '') + '</div>';
+      + ' <small>' + depuisTexte(t.depuis) + '</small>'
+      + (t.cible ? '<span class="cible">' + ech(t.cible) + '</span>' : '')
+      + barre + (agents ? '<ul>' + agents + '</ul>' : '') + '</div>';
   }).join("");
   zoneFond.hidden = false;
   battreChrono();
@@ -5810,7 +5864,16 @@ function recevoir(e, etat = false) {
     if (e.genre === "fond") {
       // Remplacement complet, jamais d'ajout : le serveur envoie la liste entiere a chaque
       // changement, donc une tache disparue disparait ici sans qu'on ait a la retirer.
+      // Le panneau s'ouvre de lui-meme quand le fond passe de RIEN a quelque chose. La
+      // pastille seule dit QUE ca tourne, et il faut la toucher pour savoir QUOI — or on ne
+      // touche pas ce qu'on n'a pas remarque, et « je lance la revue, je te previens »
+      // suivi d'une pastille muette est exactement la situation ou l'on ne sait pas ce qui
+      // se passe. Ferme a la main, il reste ferme tant que ce lot-la tourne : la liste
+      // entiere revient a chaque agent qui avance, et un panneau qui se rouvre toutes les
+      // deux secondes est pire que pas de panneau du tout.
+      const avant = tachesFond.length;
       tachesFond = e.taches || [];
+      if (!avant && tachesFond.length) fondOuvert = true;
       majActivite();
       return;
     }

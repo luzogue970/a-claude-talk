@@ -3457,9 +3457,11 @@ dire(/1 en arrière-plan/.test(pastilleFond), 'la pastille dit qu une tâche tou
 dire(/2\/3 agents/.test(pastilleFond),
      'et compte les agents encore en cours sur le total : ' + pastilleFond);
 const panneauFond = document.getElementById('fond-detail');
-dire(panneauFond.hidden === true, 'le panneau reste fermé tant qu on ne touche pas la pastille');
-basculerFond();
-dire(panneauFond.hidden === false, 'un toucher sur la pastille l ouvre');
+// Il s OUVRE tout seul, et c est le correctif du 7 décembre 2026. La pastille seule dit QUE
+// quelque chose tourne ; il fallait la toucher pour savoir QUOI — or on ne touche pas ce
+// qu on n a pas remarqué, et « je lance la revue, je te préviens » suivi d une pastille
+// muette est exactement la situation où l on ne sait pas ce qui se passe.
+dire(panneauFond.hidden === false, 'une tâche qui démarre ouvre le panneau d elle-même');
 const texteFond = panneauFond.textContent.replace(/\s+/g, ' ').trim();
 dire(/veille:snapchat/.test(texteFond) && /veille:discord/.test(texteFond) && /mesure:snap/.test(texteFond),
      'et il nomme chaque agent : ' + texteFond);
@@ -3476,8 +3478,24 @@ emettre({ genre: 'fond', taches: [{ id: 'b1', nom: 'Bash', cible: 'npm test', de
 dire(/1 en arrière-plan/.test(zoneActivite.innerHTML) && !/agent/.test(zoneActivite.innerHTML),
      'une commande en fond sans agent ne parle pas d agents');
 dire(panneauFond.hidden === false && /npm test/.test(panneauFond.textContent),
-     'et le panneau, laissé ouvert, se rouvre avec la tâche suivante');
-fondOuvert = false; tachesFond = []; majActivite();
+     'et le panneau se rouvre avec la tâche suivante');
+// Fermé à la main, il reste fermé tant que ce lot-là tourne. La liste entière revient à
+// chaque agent qui avance — toutes les deux secondes pendant un workflow —, et un panneau
+// qui se rouvre à cette cadence est pire que pas de panneau du tout.
+basculerFond();
+dire(panneauFond.hidden === true, 'un toucher le referme');
+emettre({ genre: 'fond', taches: [{ id: 'b1', nom: 'Bash', cible: 'npm test',
+  depuis: Date.now() / 1000 }, { id: 'b2', nom: 'Bash', cible: 'npm run build',
+  depuis: Date.now() / 1000 }] });
+dire(panneauFond.hidden === true,
+     'et une tâche de plus ne le rouvre pas : je venais de le fermer');
+emettre({ genre: 'fond', taches: [] });
+dire(panneauFond.hidden === true, 'plus rien ne tourne, le panneau est fermé');
+emettre({ genre: 'fond', taches: [{ id: 'w2', nom: 'Workflow', cible: 'Revue en six angles',
+  depuis: Date.now() / 1000, agents: [] }] });
+dire(panneauFond.hidden === false,
+     'et le workflow suivant, lui, rouvre le panneau : le refus portait sur l autre');
+fondOuvert = false; fondRefuse = false; tachesFond = []; majActivite();
 
 // ---- les delegues : qui travaille, et sur quoi -----------------------------------------
 // Le SDK remonte les appels d outils d un sous-agent avec `parent_tool_use_id`, et la page

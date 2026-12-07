@@ -579,6 +579,72 @@ setTimeout(async () => {
     await poser();
   }
 
+  // --- le workflow qui tourne, panneau OUVERT et REMPLI -----------------------------------
+  // Un panneau ferme ne mesure rien : l assertion passe sur du vide et ne protege personne.
+  // Celui-la ne s ouvre qu au doigt, et c est precisement celui qu on vient lire quand on se
+  // demande ce qui se passe. On l ouvre donc, avec un workflow de six agents et le sommaire
+  // long qu un vrai workflow produit.
+  {
+    const zf = document.getElementById("fond-detail");
+    if (zf && typeof tachesFond !== "undefined") {
+      const t0 = Date.now() / 1000;
+      const agent = (nom, phase, etat, dep, n, fait) =>
+        ({ id: nom, nom, phase, etat, depuis: t0 - dep, combien: n, fait });
+      tachesFond = [{
+        id: "wf1", nom: "Workflow", depuis: t0 - 740,
+        cible: "Revue du dernier commit en six angles, chaque trouvaille verifiee "
+             + "par un agent qui ne connait pas celui qui l a trouvee",
+        agents: [
+          agent("review:bugs", "Review", "fini", 740, 48,
+                "Bash · lancer la suite complete et garder la sortie"),
+          agent("review:perf", "Review", "fini", 738, 31, "Read · tableau.py"),
+          agent("review:secu", "Review", "échoué", 735, 4, "Grep · token dans voix"),
+          agent("verify:tableau.py", "Verify", "en cours", 320, 17,
+                "Bash · relire la ligne 1004 et ses alentours dans voix/tableau.py"),
+          agent("verify:worker.py", "Verify", "en cours", 300, 9, "Read · worker.py"),
+          agent("verify:index.html", "Verify", "en cours", 12, 0, ""),
+        ],
+      }];
+      fondOuvert = true;
+      majActivite();
+      await poser();
+      const bf = zf.getBoundingClientRect();
+      const m = el => {
+        if (!el) return null;
+        const s = getComputedStyle(el), b = el.getBoundingClientRect();
+        return { px: parseFloat(s.fontSize), h: Math.round(b.height),
+                 w: Math.round(b.width),
+                 lignes: Math.round(b.height / (parseFloat(s.lineHeight) || 1)) };
+      };
+      releve.fond = {
+        affiche: !zf.hidden, w: Math.round(bf.width), h: Math.round(bf.height),
+        page: document.body.clientWidth, vue: innerHeight,
+        deborde: Math.max(0, Math.ceil(bf.right) - document.body.clientWidth)
+               + Math.max(0, -Math.floor(bf.left)),
+        nom: m(zf.querySelector(".tache > b")),
+        cible: m(zf.querySelector(".cible")),
+        compte: m(zf.querySelector(".compte")),
+        // La barre d avancement : elle doit avoir une LARGEUR, sinon elle ne dit rien.
+        barre: m(zf.querySelector(".avance")),
+        plein: m(zf.querySelector(".avance i")),
+        phase: (zf.querySelector(".compte .phase") || {}).textContent || "",
+        resume: (zf.querySelector(".compte") || {}).textContent || "",
+        // Chaque agent : son nom, et ce qu il fait. Les deux doivent se lire dans la main.
+        agents: [...zf.querySelectorAll("li")].map(li => {
+          const b2 = li.querySelector("b"), f = li.querySelector(".fait");
+          return { nom: m(b2), fait: m(f), mot: (b2 ? b2.textContent : "").trim(),
+                   // Un texte coupe par ellipse n est pas un echec — c est le choix —,
+                   // mais il ne doit jamais etre coupe a deux mots.
+                   faitLarge: f ? Math.round(f.getBoundingClientRect().width) : 0 };
+        }),
+        pastille: m(document.querySelector("#activite .act.fond")),
+      };
+      tachesFond = []; fondOuvert = false;
+      majActivite();
+      await poser();
+    }
+  }
+
   releve.entete = document.querySelector("header").offsetHeight;
   // Dicter et lire sont caches tant que le navigateur n'a pas dit qu'il savait enregistrer
   // ou parler. On les decouvre pour les mesurer : c'est l'etat dans lequel un telephone les
@@ -1208,6 +1274,62 @@ if (rt.replie && rt.replie.deploie) {
       dire(x.h >= 40, `« ${x.mot} » se presse au doigt (${x.h} px de haut)`);
       dire(!x.coupe && x.lignes === 1,
            `et son libellé tient sur une ligne (${x.w} px de large, ${x.lignes})`);
+    }
+  }
+}
+
+// --- un workflow qui tourne, lu dans la main ---------------------------------------------
+// « Je dois pouvoir voir quel workflow tourne, ce qu il fait, simplement dans la
+// conversation. » Ce panneau est la reponse, et il ne vaut que s il se LIT a 390 px : six
+// agents, leurs phases, ce que chacun fait a cette seconde, et un sommaire de cent soixante
+// caracteres — tout ce qu il faut pour tomber en colonne si on ne mesure pas.
+{
+  const f = rt.fond;
+  if (!f) {
+    dire(false, "le panneau du travail de fond n a pas pu être mesuré sur téléphone");
+  } else {
+    dire(f.affiche, "le panneau s ouvre et montre ce qui tourne");
+    dire(f.deborde === 0,
+         `il tient dans l écran (${f.w} px dans ${f.page}, ${f.deborde} px dehors)`);
+    dire(f.w >= f.page * 0.9,
+         `et prend la largeur au lieu de se serrer (${f.w} px sur ${f.page})`);
+    dire(f.h <= f.vue * 0.75,
+         `sans manger l écran en hauteur (${f.h} px sur ${f.vue})`);
+    for (const [quoi, x, mini, max] of [["le nom du workflow", f.nom, 13, 1],
+                                        ["ce qu il fait", f.cible, 13, 4],
+                                        ["son avancement", f.compte, 12, 2]]) {
+      if (!x) { dire(false, `${quoi} : absent du panneau`); continue; }
+      dire(x.px >= mini, `${quoi} se lit dans la main (${x.px} px, ${mini} minimum)`);
+      dire(x.lignes <= max, `${quoi} ne tombe pas en colonne (${x.lignes} lignes)`);
+    }
+    dire(f.cible && f.cible.w >= f.w * 0.75,
+         `le sommaire prend la largeur du panneau (${f.cible ? f.cible.w : 0} px sur ${f.w})`);
+    // L avancement, en trois faits : la barre existe, elle est remplie aux deux tiers de
+    // ce qui est fini, et le texte dit la meme chose en chiffres.
+    dire(f.barre && f.barre.w >= f.w * 0.8 && f.barre.h >= 3,
+         `la barre d avancement se voit (${f.barre ? f.barre.w + "x" + f.barre.h : "absente"})`);
+    dire(f.plein && f.plein.w > 0 && f.plein.w < f.barre.w,
+         `et elle est remplie en proportion (${f.plein ? f.plein.w : 0} px sur ${f.barre.w})`);
+    dire(/2 finis/.test(f.resume) && /3 en cours/.test(f.resume)
+         && /1 échoué/.test(f.resume) && /6 agents/.test(f.resume),
+         `le compte dit où en est l orchestration (${f.resume.trim()})`);
+    dire(f.phase === "Verify",
+         `et quelle phase travaille en ce moment (${JSON.stringify(f.phase)})`);
+    dire(f.agents.length === 6, `les six agents sont là (${f.agents.length})`);
+    for (const a of f.agents) {
+      if (!a.nom) { dire(false, "un agent sans nom lisible"); continue; }
+      dire(a.nom.px >= 13, `« ${a.mot} » se lit (${a.nom.px} px)`);
+      if (a.fait) {
+        dire(a.fait.px >= 12, `ce que fait « ${a.mot} » se lit (${a.fait.px} px)`);
+        dire(a.faitLarge >= f.w * 0.6,
+             `et prend la largeur plutôt que deux mots (${a.faitLarge} px sur ${f.w})`);
+      }
+    }
+    // La pastille de l en-tete, elle, reste une pastille : c est elle qui se voit du coin
+    // de l oeil, et une pastille sur deux lignes pousse tout l en-tete vers le bas.
+    if (f.pastille) {
+      dire(f.pastille.lignes <= 1,
+           `la pastille de l en-tête tient sur une ligne (${f.pastille.lignes})`);
     }
   }
 }

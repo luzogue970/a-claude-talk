@@ -409,6 +409,17 @@ ACTIONS_GARDEES = 30
 _MARQUE_FOND = re.compile(r"\(ID: ([A-Za-z0-9_-]+)\)|agentId: ([A-Za-z0-9_-]+)"
                           r"|Task ID: ([A-Za-z0-9_-]+)")
 _DOSSIER_FOND = re.compile(r"Transcript dir: (\S+)")
+# Ce que le CLI dit d'un workflow quand il le lance : la `description` de son `meta`, en
+# clair. L'argument de l'outil, lui, est le SCRIPT — plusieurs milliers de caracteres de
+# JavaScript dont le debut ne dit rien. « Summary: revue en six angles » est la seule phrase
+# de tout l'echange qui reponde a « quel workflow tourne, et pour quoi faire ».
+_SOMMAIRE_FOND = re.compile(r"^Summary: (.+)$", re.MULTILINE)
+
+# Ce qu'on relit a la FIN du transcript d'un agent de workflow. 64 Ko portent largement ses
+# derniers appels d'outils ; le fichier entier atteint 4 Mo sur un agent qui a travaille vingt
+# minutes — relu toutes les deux secondes pour six agents, ce serait 12 Mo par seconde sur une
+# machine qui en a 4,7. Meme lecon que `rejouer_session`, et le meme remede.
+FOND_QUEUE_OCTETS = 64 * 1024
 
 _ETATS_AGENT = {"result": "fini", "failed": "échoué"}
 
@@ -441,6 +452,53 @@ def agents_du_journal(texte: str) -> list[dict]:
             if ident in agents:
                 agents[ident]["etat"] = _ETATS_AGENT[genre]
     return list(agents.values())
+
+
+def fait_de_l_agent(fichier: Path, octets: int = FOND_QUEUE_OCTETS) -> tuple[str, int]:
+    """Ce qu'un agent de workflow fait a cette seconde, et combien d'outils il a appeles.
+
+    Le journal du workflow dit QUI tourne, jamais ce qu'il fait : on n'y lit qu'un libelle et
+    une phase, poses au demarrage et figes ensuite. Pendant vingt minutes d'orchestration, la
+    page montrait donc six lignes immobiles — exactement l'impression qu'il ne se passe rien,
+    au moment precis ou l'on vient verifier qu'il se passe quelque chose. Chaque agent ecrit
+    pourtant son propre transcript a cote du journal, au format d'une session ordinaire.
+
+    Le compte est celui de la FENETRE lue, pas du fichier entier : il dit « au moins tant »,
+    ce qui suffit a voir que ca avance, et evite de relire 4 Mo pour afficher un chiffre.
+    Un fichier absent — l'agent vient de demarrer — rend ("", 0), jamais une erreur : cette
+    lecture est un agrement, et elle ne doit pas pouvoir tuer le suivi du workflow.
+    """
+    dernier = ""
+    combien = 0
+    try:
+        taille = fichier.stat().st_size
+        with fichier.open("rb") as fh:
+            if taille > octets:
+                fh.seek(taille - octets)
+                fh.readline()   # coupee en deux par la position de depart
+            for brute in fh:
+                # Filtrer avant de parser : la meme mesure que partout ailleurs ici, et
+                # c'est elle qui fait la difference entre une milliseconde et une seconde.
+                if b'"tool_use"' not in brute:
+                    continue
+                try:
+                    d = json.loads(brute.decode("utf-8", "replace"))
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                charge = d.get("message") if isinstance(d, dict) else None
+                contenu = charge.get("content") if isinstance(charge, dict) else None
+                if not isinstance(contenu, list):
+                    continue
+                for bloc in contenu:
+                    if not isinstance(bloc, dict) or bloc.get("type") != "tool_use":
+                        continue
+                    nom = str(bloc.get("name") or "?")
+                    cible = _cible(nom, bloc.get("input") or {})
+                    dernier = f"{nom} · {cible}" if cible else nom
+                    combien += 1
+    except OSError:
+        return "", 0
+    return dernier, combien
 
 
 class Worker:
@@ -564,6 +622,8 @@ class Worker:
         est petit — une ligne par agent — et se relit entier : plus simple qu'un curseur,
         et une ligne coupee au milieu n'est jamais perdue, seulement relue.
         """
+        dossier = journal.parent
+        connus: dict[str, dict] = {}
         dernier: list[dict] | None = None
         limite = time.monotonic() + 6 * 3600
         while cle in self._fond and time.monotonic() < limite:
@@ -571,6 +631,22 @@ class Worker:
                 agents = agents_du_journal(journal.read_text(encoding="utf-8"))
             except OSError:
                 agents = []
+            for a in agents:
+                ancien = connus.get(a["id"]) or {}
+                # Le journal du CLI n'horodate RIEN : ni le demarrage d'un agent, ni sa fin.
+                # On date donc a la premiere fois qu'on le voit — a deux secondes pres, et
+                # c'est tout ce qu'il faut pour dire « celui-la rame depuis huit minutes ».
+                a["depuis"] = ancien.get("depuis") or time.time()
+                if a["etat"] == "en cours":
+                    a["fait"], a["combien"] = fait_de_l_agent(
+                        dossier / f"agent-{a['id']}.jsonl")
+                else:
+                    # Un agent fini garde sa derniere action plutot que de redevenir muet :
+                    # relire son transcript ne dirait plus rien de nouveau, et une ligne qui
+                    # se vide en arrivant au bout se lit comme une perte.
+                    a["fait"] = ancien.get("fait", "")
+                    a["combien"] = ancien.get("combien", 0)
+                connus[a["id"]] = a
             if agents != dernier:
                 dernier = agents
                 self._fond[cle]["agents"] = agents
@@ -676,6 +752,12 @@ class Worker:
             return ""
         else:
             cle = tool_id
+        # Le sommaire du CLI gagne sur l'argument de l'outil quand il est la : pour un
+        # workflow, l'argument est le script, et personne n'a jamais su d'un coup d'oeil ce
+        # que faisait un workflow en lisant les quatre-vingts premiers caracteres de son
+        # JavaScript.
+        if s := _SOMMAIRE_FOND.search(texte or ""):
+            cible = s.group(1).strip()[:_LONGUEUR]
         d = _DOSSIER_FOND.search(texte or "")
         self._fond_ouvrir(cle, nom, cible, journal=d.group(1) if d else "")
         return cle

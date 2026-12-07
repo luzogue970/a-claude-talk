@@ -712,8 +712,9 @@ def le_resume_du_fond_tient_dans_une_sonde():
 
     etat = {"fond": {"taches": [
         {"id": "w1", "nom": "Workflow", "cible": "revue en six angles", "depuis": 1000.0,
-         "agents": [{"nom": "a", "etat": "en cours"}, {"nom": "b", "etat": "fini"},
-                    {"nom": "c", "etat": "en cours"}]},
+         "agents": [{"nom": "a", "etat": "en cours", "phase": "Verify"},
+                    {"nom": "b", "etat": "fini", "phase": "Review"},
+                    {"nom": "c", "etat": "en cours", "phase": "Verify"}]},
         {"id": "b1", "nom": "Bash", "cible": "npm test", "depuis": 1200.0},
     ]}, "agents": {"liste": [
         {"id": "t1", "nom": "explorer les tests", "sorte": "Explore",
@@ -733,6 +734,18 @@ def le_resume_du_fond_tient_dans_une_sonde():
          "avec ce sur quoi elle porte — sinon « 2 en arriere-plan » ne dit rien d'utile")
     dire((r["quoi"][0]["agents"], r["quoi"][0]["actifs"]) == (3, 2),
          "et un workflow dit ou en est son orchestration")
+    dire(r["quoi"][0]["phase"] == "Verify",
+         f"la phase OUVERTE est nommee, pas celle des agents deja finis : {r['quoi'][0]['phase']!r}")
+    dire(r["quoi"][1]["phase"] == "",
+         "une commande en fond n'a pas de phase, et n'en invente pas")
+    # Un pipeline verifie le premier angle pendant que le deuxieme cherche encore. N'en
+    # nommer qu'une ferait croire que le reste attend.
+    deux = resume_du_fond({"fond": {"taches": [{"nom": "Workflow", "depuis": 1.0, "agents": [
+        {"etat": "en cours", "phase": "Review"}, {"etat": "en cours", "phase": "Verify"},
+        {"etat": "en cours", "phase": "Review"}]}]}})
+    dire(deux["quoi"][0]["phase"] == "Review + Verify",
+         f"deux phases ouvertes se disent toutes les deux, une seule fois chacune : "
+         f"{deux['quoi'][0]['phase']!r}")
     dire(r["qui"][0]["fait"] == "Grep tests/",
          "un delegue dit ce qu'il fait a cette seconde")
 
