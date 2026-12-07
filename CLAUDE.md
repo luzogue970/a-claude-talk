@@ -53,13 +53,27 @@ git push --follow-tags
 une **étiquette Git `vX.Y.Z`**. C'est l'étiquette qui fait foi : un fichier dit ce
 qu'on a écrit, une étiquette dit *quand on l'a sorti*.
 
-**Puis la montée doit atteindre l'app.** Un numéro qui monte sans que l'application
-change n'a rien réglé — c'était exactement le défaut. Depuis le tableau de bord,
-onglet Monitoring, le bouton **« Mettre à jour »** de la carte reconstruit le paquet,
-redémarre le service qui le sert, et relance le serveur Expo Go pour que le téléphone
-reçoive le nouveau code. La carte affiche ensuite la version, sa date, et le nombre de
-commits écrits depuis — en orange quand il y en a. Zéro commit depuis, c'est que ce
-qui tourne est bien ce qui est écrit.
+**Puis la montée atteint l'app toute seule — il n'y a rien à faire de plus.** Un
+numéro qui monte sans que l'application change n'a rien réglé : c'était le défaut
+d'origine, et le bouton « Mettre à jour » du tableau ne faisait que le déplacer d'un
+cran, puisqu'il demandait un geste qu'on ne faisait pas. La veille du tableau regarde
+les dépôts toutes les deux minutes ; dès qu'une étiquette `vX.Y.Z` apparaît sur HEAD
+avec un arbre propre, elle reconstruit le paquet et redémarre le service qui le sert.
+
+**Donc : ne termine jamais une tâche par « il ne reste plus qu'à mettre à jour
+l'application ».** Pousser l'étiquette EST la mise à jour. Le dire laisse croire qu'un
+geste manque, et fait aller regarder un tableau qui n'attend rien.
+
+**Et ça ne s'annonce pas non plus.** Une mise à jour réussie se voit en ouvrant
+l'application — c'est précisément ce qu'elle produit. Une notification de plus par
+tâche finie, sur huit dépôts, n'apprend rien et entraîne à balayer l'écran sans lire.
+Seul l'échec sonne : lui ne se voit nulle part, puisque l'app répond parfaitement en
+servant l'ancien paquet. Le bouton « Mettre à jour » de la carte reste pour rejouer
+une tentative ratée.
+
+La carte affiche la version, sa date, et le nombre de commits écrits depuis — en
+orange quand il y en a. Zéro commit depuis, c'est que ce qui tourne est bien ce qui
+est écrit.
 
 ## La commande unique des tests : `./tests.py`
 
