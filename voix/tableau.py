@@ -94,8 +94,8 @@ FOND_DETAIL_MAX = 6
 FOND_TEXTE_MAX = 160
 
 
-def resume_du_fond(etat: dict) -> dict:
-    """Ce qui tourne encore en arriere-plan, en quelques centaines d'octets.
+def resume_du_fond(etat: dict) -> dict | None:
+    """Ce qui tourne encore en arriere-plan, en quelques centaines d'octets — None si rien.
 
     Lu dans les deux ETATS que le worker publie deja pour la page : « fond » (les taches
     lancees en arriere-plan, et pour un workflow ses agents un par un) et « agents » (les
@@ -123,6 +123,13 @@ def resume_du_fond(etat: dict) -> dict:
               if isinstance(t, dict)]
     delegues = [a for a in ((etat.get("agents") or {}).get("liste") or [])
                 if isinstance(a, dict)]
+    # Rien ne tourne : on rend None, pas un objet rempli de zeros. Un lecteur qui teste la
+    # PRESENCE du champ — et c'est la facon naturelle de lire ce fichier — prenait l'objet
+    # vide pour « il y a quelque chose », puis devait redescendre compter les taches pour
+    # s'apercevoir que non. Le piege a ete rencontre : insnap publiait cet objet vide, et
+    # seul le fait que le lecteur comptait les taches plutot que l'objet l'a sauve.
+    if not taches and not delegues:
+        return None
 
     def ses_agents(t: dict) -> list:
         return [a for a in (t.get("agents") or []) if isinstance(a, dict)]
@@ -1083,6 +1090,18 @@ class Tableau:
             # doit retrouver la question en attente sans avoir à demander, sinon on reprend le
             # téléphone et rien ne dit qu'on bloque la conversation depuis une heure.
             "attend_reponse": bool((etat.get("attente_reponse") or {}).get("actif")),
+            # Ce qui tourne en arriere-plan, compte par le SERVEUR. La page tient sa propre
+            # liste, volontairement hors de la cloture de fin de tour — et c'est elle qui
+            # derive : une entree ne se referme que sur la notification de fin, donc une
+            # tache morte avec son processus reste affichee pour toujours. Mesure du
+            # 7 decembre 2026 : « 1 en arrière-plan » depuis sept heures sur une
+            # conversation au repos, pendant que l'agent, lui, ne tenait plus rien.
+            #
+            # Deux nombres suffisent a trancher, et ils arrivent toutes les 25 s : la page
+            # se recale dessus au lieu de ne croire que les evenements. L'etat est juste,
+            # c'est l'affichage qui derivait.
+            "fond": len((etat.get("fond") or {}).get("taches") or []),
+            "delegues": len((etat.get("agents") or {}).get("liste") or []),
             "pret": self._on_commande is not None,
             "en_attente": len(self._commandes_en_attente),
             "evenements": self._n,
@@ -2657,6 +2676,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
    mesure le 30 novembre, et il se reproduit partout ou un texte long partage une ligne. */
 #fond-detail .cible{display:block;opacity:.92;margin-top:1px}
 #fond-detail .tache+.tache{margin-top:6px;padding-top:6px;border-top:1px solid #ffffff14}
+#fond-detail .signe.muette{color:#e0a33e}
 #fond-detail ul{margin:2px 0 0;padding-left:16px}
 #fond-detail li.encours{color:#d2b7ff}
 #fond-detail li.fini{opacity:.55}
@@ -4104,6 +4124,29 @@ function depuisTexte(epoque) {
   if (s < 3600) return "depuis " + Math.round(s / 60) + " min";
   return "depuis " + (s / 3600).toFixed(1).replace(/\.0$/, "") + " h";
 }
+// Trois choses tres differentes finissent dans la meme liste et s'affichaient pareil : une
+// COMMANDE lancee en arriere-plan, un SOUS-AGENT delegue, un WORKFLOW. Le dire repond a la
+// question qu'on se pose en ouvrant le panneau — « pourquoi des agents tournent-ils ici ? » :
+// une suite de tests lancee en fond n'en est pas un.
+function sorteDeTache(nom) {
+  if (nom === "Bash") return "commande en arrière-plan";
+  if (nom === "Agent" || nom === "Task") return "sous-agent délégué";
+  if (nom === "Workflow") return "workflow";
+  return "";
+}
+// « depuis 4,9 h » ne prouve RIEN : c'est l'age de la FICHE, pas un signe de vie. Une tache
+// tuee par le mur du quota n'envoie aucune notification de fin, donc sa fiche reste ouverte
+// et ressemble trait pour trait a un workflow qui ecrit sans arret. Ce qu'on affiche ici est
+// la date du dernier octet que la tache a ecrit ELLE-MEME, la seule chose que personne ne
+// peut inventer. `null` veut dire « on ne sait pas », jamais « c'est mort » : on ne crie pas
+// sur une ignorance.
+function signeDeVie(vu) {
+  if (vu === null || vu === undefined) return "";
+  if (vu < 90) return "elle écrit encore";
+  if (vu < 3600) return (vu < 600 ? "dernier signe il y a " : "silencieuse depuis ")
+    + Math.round(vu / 60) + " min";
+  return "silencieuse depuis " + (vu / 3600).toFixed(1).replace(/\.0$/, "") + " h";
+}
 function majFondDetail() {
   if (!zoneFond) return;
   if (!fondOuvert || (!tachesFond.length && !agentsEnCours.length)) {
@@ -4157,8 +4200,13 @@ function majFondDetail() {
         + (a.fait ? '<span class="fait">' + ech(a.fait) + '</span>' : '')
         + '</li>';
     }).join("");
+    const sorte = sorteDeTache(t.nom);
+    const signe = signeDeVie(t.vu);
     return '<div class="tache"><b>' + ech(t.nom || "tâche") + '</b>'
+      + (sorte ? ' <small>' + ech(sorte) + '</small>' : '')
       + ' <small>' + depuisTexte(t.depuis) + '</small>'
+      + (signe ? ' <small class="signe' + (t.vu >= 600 ? ' muette' : '') + '">'
+          + ech(signe) + '</small>' : '')
       + (t.cible ? '<span class="cible">' + ech(t.cible) + '</span>' : '')
       + barre + (agents ? '<ul>' + agents + '</ul>' : '') + '</div>';
   }).join("");
@@ -8967,6 +9015,31 @@ function recalerEtatAgent(d) {
   if (liaisonSaine()) peindreEtatAgent();
 }
 
+// Recaler les taches de fond sur ce que le SERVEUR compte, pouls ou bonjour.
+//
+// `tachesFond` est volontairement hors de la cloture de fin de tour : une tache de fond
+// SURVIT au tour, et c'est tout son interet. Le prix de ce choix, c'est qu'une entree ne se
+// referme que sur la notification de fin — et quand cette fin n'arrive jamais (processus
+// Claude Code remplace, workflow tue, agent relance pendant que le telephone reste ouvert),
+// elle reste affichee pour toujours. Mesure du 7 decembre 2026 : « 1 en arrière-plan »
+// depuis sept heures sur une conversation au repos, et rien dans le rejeu ne venait la
+// detromper puisque le nouvel agent n'avait jamais rien eu a dire sur ce sujet-la.
+//
+// Le serveur, lui, sait, et il le dit toutes les 25 s. On le croit — mais seulement a la
+// BAISSE : il publie deja l'etat complet par evenement, donc un compte plus grand que le
+// notre est une trame qui arrive, pas une liste a reconstruire ici sans ses details.
+function recalerFond(d) {
+  // Un agent d'avant cette version ne publie pas ces comptes : ne rien savoir n'est pas
+  // savoir que rien ne tourne, et effacer la liste serait alors effacer la verite.
+  if (!d || typeof d.fond !== "number") return;
+  let change = false;
+  if (!d.fond && tachesFond.length) { tachesFond = []; fondOuvert = false; change = true; }
+  if (!d.delegues && agentsEnCours.length) {
+    agentsEnCours = []; agentsDeplies.clear(); change = true;
+  }
+  if (change) majActivite();
+}
+
 // Ce que le serveur a dit de lui-meme en dernier, en une ligne d'infobulle.
 function motDuServeur() {
   if (!serveur) return "aucun signe du serveur pour l'instant";
@@ -9404,6 +9477,7 @@ function brancher() {
       // passe entre-temps. Sans lui, un seul evenement manque et l'ecran ment jusqu'au
       // prochain tour.
       recalerEtatAgent(d);
+      recalerFond(d);
       majDeploiement(d.deploiement); return;
     }
     if (d.genre === "_bonjour") {
@@ -9414,6 +9488,9 @@ function brancher() {
       // Avant tout le reste : la pastille affiche encore « reconnexion… » a cet instant, et
       // le bonjour est la premiere chose qui dise ce que l'agent fait VRAIMENT.
       recalerEtatAgent(d);
+      // Apres le rejeu, pas avant : c'est lui qui vient de reposer les taches de fond que
+      // le serveur garde en etat, et c'est donc maintenant que les deux comptes se comparent.
+      recalerFond(d);
       majDeploiement(d.deploiement);
       // Le rejeu RALLUME les indicateurs du passe, et c'est la source la plus visible de
       // « ça tourne alors que rien ne tourne ». L'historique renvoyé contient les lignes

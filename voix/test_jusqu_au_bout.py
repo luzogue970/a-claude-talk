@@ -459,9 +459,26 @@ async def deux_murs_d_affilee_rendent_la_parole():
              f"et on me dit qu'on a déjà attendu — « {raison} »")
         dire(len(w.client.envoyes) == 2,
              f"deux envois en tout, puis on rend la parole ({len(w.client.envoyes)})")
-        dire(not [d for g, d in tab.lignes if g == "attente_quota" and d.get("actif")][-1:]
-             or not [d for g, d in tab.lignes if g == "attente_quota"][-1].get("actif"),
-             "et plus aucune attente n'est annoncée en cours")
+        # Rendre la parole, oui ; se taire, non. Le superviseur veille la nuit et ne
+        # relance JAMAIS sans rendez-vous écrit : s'il n'apprend pas quand la fenêtre se
+        # rouvre, un ultracode laissé pour la nuit s'arrête au deuxième mur et personne
+        # ne le reprend — la conversation s'affiche « prête » avec un chantier en plan.
+        # Lui enverra son propre message, et un tour neuf repart avec `murs` à zéro.
+        dernier = [d for g, d in tab.lignes if g == "attente_quota"][-1]
+        dire(bool(dernier.get("actif")) and dernier.get("quand", 0) > 0,
+             "mais l'heure de réouverture est publiée quand même : c'est le superviseur "
+             f"qui reprendra (actif={dernier.get('actif')}, quand={dernier.get('quand')})")
+
+        # Et il s'éteint au DÉBUT du tour suivant, pas à sa fin. Laissé allumé, la carte
+        # dirait « arrêtée par le quota » sur une conversation en train de travailler — et
+        # le superviseur, qui lit la même ligne, fermerait la session au bout de
+        # quatre-vingt-dix minutes en pleine activité.
+        w.client = ClientScenarise([[resultat("success")]])
+        await w.envoyer("on reprend")
+        apres = [d for g, d in tab.lignes if g == "attente_quota"][-1]
+        dire(not apres.get("actif") and not apres.get("quand"),
+             "et le tour suivant l'éteint tout de suite : plus personne ne croit la "
+             f"conversation au pied du mur (actif={apres.get('actif')})")
     finally:
         W.MARGE_APRES_REMISE = marge
 

@@ -3561,6 +3561,43 @@ dire(panneauFond.hidden === false,
      'et le workflow suivant, lui, rouvre le panneau : le refus portait sur l autre');
 fondOuvert = false; fondRefuse = false; tachesFond = []; majActivite();
 
+// ---- une fiche doit dire CE QU ELLE EST, et prouver qu elle vit -------------------------
+// « Il y a marqué qu il y a des trucs en cours en arrière-plan, mais rien n avance — je ne
+// suis pas sûr qu il y ait réellement des choses en cours. » Mesure du 8 décembre 2026 : la
+// fiche n affichait que « Bash depuis 4,9 h », c est-à-dire l âge de la FICHE. Une tâche
+// tuée par le mur du quota et un workflow qui écrit sans arrêt donnaient la même ligne.
+titre('une fiche de fond dit sa sorte et son dernier signe de vie');
+dire(sorteDeTache('Bash') === 'commande en arrière-plan'
+     && sorteDeTache('Agent') === 'sous-agent délégué'
+     && sorteDeTache('Workflow') === 'workflow',
+     'les trois sortes se nomment : une suite de tests lancée en fond n est pas un agent');
+dire(sorteDeTache('Mystere') === '', 'et une sorte inconnue ne raconte rien plutôt que faux');
+dire(signeDeVie(12) === 'elle écrit encore', 'ce qui écrit encore le dit : ' + signeDeVie(12));
+dire(signeDeVie(300) === 'dernier signe il y a 5 min', signeDeVie(300));
+dire(signeDeVie(3000) === 'silencieuse depuis 50 min', signeDeVie(3000));
+dire(signeDeVie(17640) === 'silencieuse depuis 4,9 h'.replace(',', '.'), signeDeVie(17640));
+dire(signeDeVie(null) === '' && signeDeVie(undefined) === '',
+     'et sans preuve on se tait : « on ne sait pas » n est pas « c est mort »');
+tachesFond = []; fondOuvert = false; fondRefuse = false;
+emettre({ genre: 'fond', taches: [
+  { id: 'bviv', nom: 'Bash', cible: 'npm test', depuis: Date.now() / 1000 - 17000, vu: 8 },
+  { id: 'bmor', nom: 'Bash', cible: 'npm run build', depuis: Date.now() / 1000 - 17000,
+    vu: 17640 },
+  { id: 'ag1', nom: 'Agent', cible: 'cherche les usages', depuis: Date.now() / 1000 }] });
+const fiches = document.getElementById('fond-detail');
+const texteFiches = fiches.textContent.replace(/\s+/g, ' ').trim();
+dire(/commande en arrière-plan/.test(texteFiches) && /sous-agent délégué/.test(texteFiches),
+     'la fiche dit ce qu elle est : ' + texteFiches);
+dire(/elle écrit encore/.test(texteFiches) && /silencieuse depuis 4.9 h/.test(texteFiches),
+     'et on distingue enfin la vivante de la morte');
+dire(/class="signe muette"/.test(fiches.innerHTML)
+     && (fiches.innerHTML.match(/class="signe muette"/g) || []).length === 1,
+     'seule la silencieuse est marquée : c est elle qui demande un geste');
+dire(!/undefined|null/.test(texteFiches),
+     'la tâche sans preuve ne dit rien du tout : ' + texteFiches);
+emettre({ genre: 'fond', taches: [] });
+fondOuvert = false; fondRefuse = false; tachesFond = []; majActivite();
+
 // ---- le panneau vit SOUS le dernier message, plus au-dessus de l historique -------------
 // « Il s affiche tout en haut de la conversation, derriere l historique, alors que je veux
 // le voir quand j arrive au plus recent. » Pose sous l en-tete, il etait en haut du
@@ -3586,6 +3623,57 @@ dire(window.scrollY === 120,
 suivre = true;
 emettre({ genre: 'fond', taches: [] });
 tachesFond = []; fondOuvert = false; majActivite();
+
+// ---- la page se recale sur ce que le SERVEUR publie -------------------------------------
+// Mesure du 7 decembre 2026 a 17 h : « 1 en arriere-plan » affiche depuis SEPT HEURES sur
+// une conversation au repos. Rien ne tournait cote serveur. `tachesFond` est volontairement
+// hors de la cloture de fin de tour — une tache de fond survit au tour, c'est tout son
+// interet — donc elle ne se referme QUE sur la notification de fin. Workflow tue, agent
+// interrompu, page rechargee au mauvais moment : cette notification n'arrive jamais, et
+// « jamais » etait une duree possible.
+//
+// Le pouls porte maintenant deux comptes, toutes les 25 s. L'etat est juste, c'est
+// l'affichage qui derive : on croit le serveur.
+titre('ce que la page affiche en fond se recale sur le serveur');
+tachesFond = []; agentsEnCours = []; agentsDeplies.clear(); fondOuvert = false;
+emettre({ genre: 'fond', taches: [{ id: 'zombi', nom: 'Workflow', cible: 'revue en six angles',
+  depuis: Date.now() / 1000 - 7 * 3600, agents: [] }] });
+emettre({ genre: 'agents', liste: [{ id: 'ag9', nom: 'review:bugs', depuis: Date.now() / 1000 }] });
+dire(/arrière-plan/.test(zoneActivite.innerHTML),
+     'la pastille est la — c est l etat d ou partait le defaut');
+
+// Un agent d AVANT cette version ne publie pas ces comptes. Ne rien savoir n est pas savoir
+// que rien ne tourne : effacer ici effacerait la verite.
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true }) });
+dire(tachesFond.length === 1 && agentsEnCours.length === 1,
+     'un pouls sans les comptes ne touche a rien : un vieil agent ne doit pas tout effacer');
+
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 1, delegues: 1 }) });
+dire(tachesFond.length === 1 && agentsEnCours.length === 1,
+     'un pouls qui confirme ne change rien non plus');
+
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 0, delegues: 0 }) });
+dire(tachesFond.length === 0 && agentsEnCours.length === 0,
+     'le serveur dit que rien ne tourne : la page le croit et vide sa liste');
+dire(!/arrière-plan/.test(zoneActivite.innerHTML) &&
+     document.getElementById('fond-detail').hidden === true,
+     'la pastille et le panneau s eteignent — apres sept heures, c est tout ce qu on demande');
+
+// Et seulement vers le BAS. Un pouls qui annonce deux taches n'a pas de quoi en fabriquer :
+// la liste vient de l'evenement `fond`, qui porte les noms. Croire le serveur ici ferait
+// apparaitre des lignes vides.
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 2, delegues: 3 }) });
+dire(tachesFond.length === 0 && agentsEnCours.length === 0,
+     'un pouls qui en annonce plus n invente rien : les noms viennent de l evenement');
+
+// Le `_bonjour` porte les memes comptes, et c est lui qui compte apres une reconnexion :
+// c est l instant ou la page a repose les etats du serveur et ou les deux se comparent.
+tachesFond = [{ id: 'zombi', nom: 'Workflow', cible: 'revue', depuis: Date.now() / 1000 }];
+agentsEnCours = []; fondOuvert = false; majActivite();
+socket.onmessage({ data: JSON.stringify({ genre: '_bonjour', rejoue: 0, fond: 0, delegues: 0 }) });
+dire(tachesFond.length === 0,
+     'au retour sur la page, la liste repart de ce que le serveur dit, pas de ce qu on avait');
+tachesFond = []; agentsEnCours = []; fondOuvert = false; majActivite();
 
 // ---- les delegues : qui travaille, et sur quoi -----------------------------------------
 // Le SDK remonte les appels d outils d un sous-agent avec `parent_tool_use_id`, et la page

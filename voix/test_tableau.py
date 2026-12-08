@@ -706,9 +706,14 @@ def le_resume_du_fond_tient_dans_une_sonde():
     print("\n=== le resume du fond tient dans une sonde ===")
     from tableau import FOND_DETAIL_MAX, FOND_TEXTE_MAX, resume_du_fond
 
-    dire(resume_du_fond({}) == {"taches": 0, "delegues": 0, "agents": 0, "actifs": 0,
-                                "depuis": 0.0, "quoi": [], "qui": []},
-         "rien qui tourne : tous les compteurs a zero, et aucune liste a lire")
+    # None, et pas un objet rempli de zeros. Un lecteur qui teste la PRESENCE du champ —
+    # la facon naturelle de lire ce fichier — prenait l'objet vide pour « il y a quelque
+    # chose ». Mesure du 7 decembre 2026 : insnap publiait cet objet vide, et seul le fait
+    # que le lecteur comptait les taches plutot que l'objet l'a sauve.
+    dire(resume_du_fond({}) is None,
+         "rien qui tourne : le champ ne dit rien plutot que de dire zero sept fois")
+    dire(resume_du_fond({"fond": {"taches": []}, "agents": {"liste": []}}) is None,
+         "et des listes vides publiees ne sont pas davantage « quelque chose »")
 
     etat = {"fond": {"taches": [
         {"id": "w1", "nom": "Workflow", "cible": "revue en six angles", "depuis": 1000.0,
@@ -765,7 +770,7 @@ def le_resume_du_fond_tient_dans_une_sonde():
     # l'un des deux cotes. Une sonde qui leve, c'est une session declaree morte.
     casse = resume_du_fond({"fond": {"taches": ["pas un dict", None]},
                             "agents": {"liste": "n'importe quoi"}})
-    dire(casse["taches"] == 0 and casse["delegues"] == 0,
+    dire(casse is None,
          "une charge malformee ne fait pas tomber la sonde : elle ne compte rien")
 
 
@@ -788,7 +793,7 @@ async def le_fond_se_lit_sans_page():
         async with aiohttp.ClientSession() as s:
             async with s.get(url + "/etat.json") as r:
                 d = _json.loads(await r.text())
-        dire(d["travail"] is False and d["fond"]["taches"] == 0,
+        dire(d["travail"] is False and d["fond"] is None,
              "un tour vraiment fini ne laisse rien derriere lui")
 
         t.publier("fond", taches=[{"id": "wf1", "nom": "Workflow",
@@ -821,8 +826,7 @@ async def le_fond_se_lit_sans_page():
         async with aiohttp.ClientSession() as s:
             async with s.get(url + "/etat.json") as r:
                 d3 = _json.loads(await r.text())
-        dire(d3["fond"] == {"taches": 0, "delegues": 0, "agents": 0, "actifs": 0,
-                            "depuis": 0.0, "quoi": [], "qui": []},
+        dire(d3["fond"] is None,
              "la derniere tache terminee rend la conversation disponible, tout de suite")
     finally:
         await t.arreter()

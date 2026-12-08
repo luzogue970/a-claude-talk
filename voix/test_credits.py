@@ -213,11 +213,487 @@ def ultracode_reste_ultracode():
     asyncio.run(essai())
 
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Des crédits épuisés n'arrêtent pas la conversation : elle repart en Opus.
+#
+# Ce qui serait cassé pour moi : je dicte une demande sur Fable, les crédits tombent à sec
+# au milieu, et la conversation s'arrête net. Je ne m'en aperçois qu'en reprenant le
+# téléphone — une demi-journée plus tard — devant un tour mort qui ne dit rien d'autre que
+# « je me suis arrêté avant d'avoir fini ».
+#
+# C'est une panne DIFFÉRENTE du mur de quota traité en 1.50, et l'écart est tout le sujet :
+# une fenêtre de forfait se rouvre à une heure écrite, donc attendre a un sens. Des crédits
+# achetés ne se rechargent pas tout seuls — attendre, c'est attendre pour toujours.
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def fausse_limite(**champs):
+    """Ce que le SDK publie quand une limite bouge. Doublé ici, parce qu'on vérifie une
+    LECTURE : les noms de champs viennent de `RateLimitInfo`, pas d'une supposition."""
+    class Info:
+        pass
+    info = Info()
+    for cle, valeur in champs.items():
+        setattr(info, cle, valeur)
+
+    class Evenement:
+        rate_limit_info = info
+    return Evenement()
+
+
+# ─── TU : reconnaître la panne, et elle seule ───────────────────────────────
+
+def des_credits_a_sec_ne_se_confondent_pas_avec_un_quota_plein():
+    import worker as W
+    print("\n=== reconnaître « plus de crédits » et ne pas le prendre pour un 429 ===")
+    dire(W.credits_a_sec(W.Journal(credits="le dépassement est désactivé")),
+         "ce que le CLI a dit lui-même du dépassement suffit — c'est le signe le plus sûr")
+    dire(W.credits_a_sec(W.Journal(api_statut=402)),
+         "un 402 ne veut dire qu'une chose : la facturation a refusé")
+    dire(W.credits_a_sec(W.Journal(erreurs=["Insufficient credit balance"])),
+         "et l'erreur en texte est rattrapée : la panne du 429 est déjà arrivée ainsi")
+    dire(W.credits_a_sec(W.Journal(erreurs=["crédits épuisés"])),
+         "en français aussi, accents compris")
+    dire(not W.credits_a_sec(W.Journal(api_statut=429)),
+         "mais un 429 n'en est PAS un : lui se rouvre à une heure connue, on l'attend")
+    dire(not W.credits_a_sec(W.Journal(fin="error_during_execution",
+                                       erreurs=["connection reset by peer"])),
+         "ni une liaison coupée : elle se reprend telle quelle")
+    dire(not W.credits_a_sec(W.Journal(fin="success")), "ni un tour qui a réussi")
+
+
+def le_sdk_annonce_le_depassement_et_on_le_lit():
+    import worker as W
+    print("\n=== ce que le SDK publie du hors-forfait est lu, pas deviné ===")
+    w = W.Worker.__new__(W.Worker)
+    w.journal, w._tableau = W.Journal(), TableauMuet()
+    w._credits_vus = ""
+
+    dire(w._lire_les_credits(fausse_limite(status="allowed", resets_at=0).rate_limit_info) == "",
+         "une fenêtre qui va bien ne déclenche rien")
+    raison = w._lire_les_credits(
+        fausse_limite(overage_status="rejected",
+                      overage_disabled_reason="Overage is disabled for this organization"
+                      ).rate_limit_info)
+    dire("crédits" in raison and "Overage is disabled" in raison,
+         f"le refus est dit en français, avec le détail du SDK entre parenthèses — "
+         f"« {raison} » : cette phrase-là finit dite à voix haute")
+    dire(w.journal.credits == raison and w._credits_vus == raison,
+         "posé sur le tour ET sur la session : l'événement arrive souvent un tour trop tôt")
+    dire("crédits" in w._tableau.textes(),
+         "et ça part dans le journal, au lieu d'arriver comme une panne sans nom")
+
+    w2 = W.Worker.__new__(W.Worker)
+    w2.journal, w2._tableau, w2._credits_vus = W.Journal(), TableauMuet(), ""
+    autre = w2._lire_les_credits(
+        fausse_limite(status="rejected", rate_limit_type="overage").rate_limit_info)
+    dire(bool(autre),
+         "l'autre forme — un refus dont le type est « overage » — dit la même nouvelle")
+    dire("crédit" in autre,
+         f"et sans raison fournie, on en met une qui se comprend — « {autre} »")
+
+
+def on_ne_bascule_que_quand_ca_repare_quelque_chose():
+    import config
+    import worker as W
+    print("\n=== la bascule ne part que là où elle peut servir ===")
+
+    def agent(modele, credits_vus="", bascules=0, **journal):
+        w = W.Worker.__new__(W.Worker)
+        w.modele = config.MODELES[modele][0]
+        w._credits_vus = credits_vus
+        return w, W.Journal(bascules=bascules, **journal)
+
+    w, mort = agent("fable", credits=" plus de crédits")
+    dire(w._bascule_de_credits(mort) == W.MODELE_DE_SECOURS,
+         f"sur Fable, crédits à sec : on repart en {W.MODELE_DE_SECOURS}")
+
+    w, mort = agent("fable", credits_vus="plus de crédits")
+    dire(w._bascule_de_credits(mort) == W.MODELE_DE_SECOURS,
+         "entendu au tour d'AVANT, ça compte encore : le refus précède souvent la mort")
+
+    w, mort = agent("opus", credits_vus="plus de crédits", api_statut=402)
+    dire(w._bascule_de_credits(mort) is None,
+         "sur Opus, rien à faire : le forfait le paie, changer de modèle ne répare rien — "
+         "et c'est CE test qui empêche la boucle infinie")
+
+    w, mort = agent("fable", credits="plus de crédits", bascules=W.BASCULES_MAX)
+    dire(w._bascule_de_credits(mort) is None,
+         f"une seule bascule par demande ({W.BASCULES_MAX}), sinon on tourne en rond")
+
+    w, mort = agent("fable", api_statut=429)
+    dire(w._bascule_de_credits(mort) is None,
+         "un mur de quota sur Fable n'est pas une panne de crédits : il s'attend")
+
+    dire(W.MODELE_DE_SECOURS in config.MODELES
+         and not config.cle_de_modele_hors_forfait(W.MODELE_DE_SECOURS),
+         "et le modèle de secours est bien dans le forfait — sinon il manquerait aussi")
+
+
+def on_repart_haut_et_jamais_plus_bas():
+    import config
+    import worker as W
+    print("\n=== « à un niveau élevé », et ce que ça veut dire exactement ===")
+
+    def a(effort, ultracode=False):
+        w = W.Worker.__new__(W.Worker)
+        w.effort, w._ultracode_voulu = effort, ultracode
+        return w._effort_de_secours()
+
+    dire(a("medium") == W.EFFORT_DE_SECOURS,
+         f"on remonte à « {W.EFFORT_DE_SECOURS} » : une panne de facturation ne doit pas "
+         "se payer d'une réponse moins bonne")
+    dire(a("low") == W.EFFORT_DE_SECOURS, "depuis le plus bas aussi")
+    dire(a("max") == "max",
+         "mais on ne REDESCEND pas quelqu'un qui avait choisi le maximum")
+    dire(a("xhigh") == W.EFFORT_DE_SECOURS, "déjà au bon niveau, on n'y touche pas")
+    dire(a("medium", ultracode=True) == config.ULTRACODE,
+         "ultracode seulement s'il avait été demandé — et c'est Fable qui l'avait fait "
+         "refuser, donc le souhait devient exauçable en partant")
+    dire(config.EFFORT_AUTO is not None
+         and config.ULTRACODE in __import__("complexite").JAMAIS_AUTO,
+         "l'ajustement automatique, lui, ne peut jamais le poser tout seul")
+
+
+def en_ultracode_on_tranche_au_lieu_de_demander():
+    """Un ultracode lancé le soir ne doit pas être arrêté par une question.
+
+    Mesuré le 8 décembre 2026 sur osu : un chantier lancé en ultracode s'était arrêté sur
+    des questions posées à quelqu'un qui dormait — le travail reprenait le lendemain à la
+    main. Une question au milieu d'un travail autonome coûte une nuit ; une hypothèse écrite
+    dans le commit coûte une relecture. La retenue ne porte donc plus que sur ce qui est
+    vraiment destructeur et difficile à défaire, et même là on ne DEMANDE pas : on fait le
+    reste et on le signale à la fin."""
+    import config
+    from worker import Worker
+
+    print("\n=== en ultracode, on avance : une question, c'est le chantier arrêté ===")
+    w = Worker.__new__(Worker)
+    w.effort, w.modele = "ultracode", config.MODELES["opus"][0]
+    w.session_id = w.reprise = w._can_use_tool = None
+
+    consignes = w._consignes("ultracode")
+    dire("poser une question" in consignes,
+         "l'agent sait qu'il ne doit pas s'arrêter pour demander")
+    dire("DESTRUCTRICE" in consignes,
+         "et il sait ce qui l'arrête vraiment : l'action destructrice, pas l'ambiguïté")
+    dire("poser une question" not in w._consignes("xhigh"),
+         "hors ultracode, rien ne change : quelqu'un est devant l'écran")
+
+    # TI : la consigne doit atteindre le SDK, pas seulement exister dans la classe.
+    ajout = w._options("ultracode").system_prompt["append"]
+    dire("poser une question" in ajout,
+         "la consigne part vraiment dans le prompt système du client")
+    dire("poser une question" not in w._options("xhigh").system_prompt["append"],
+         "et seulement en ultracode")
+
+
+def les_trois_compteurs_ne_se_melangent_pas():
+    import worker as W
+    print("\n=== trois pannes, trois budgets : les mélanger, c'est ne jamais s'arrêter ===")
+
+    async def essai():
+        w = W.Worker.__new__(W.Worker)
+        w.client, w.occupe, w.arret_demande = ClientQuiRecoit(), False, False
+        w.pompe_morte, w._tableau = False, TableauMuet()
+        w._veilleur, w._dernier_signe = None, 0.0
+        w.journal = W.Journal()
+        w._paliers_dits = set()
+
+        mort = W.Journal(question="compile le projet", relances=1, murs=0, bascules=0)
+        await w.envoyer("(reprise)", reprise=mort, bascule=True)
+        dire(w.journal.bascules == 1, "la bascule a son propre compteur")
+        dire(w.journal.relances == 1,
+             "et elle ne mange PAS une reprise rapide : la coupure suivante en aura besoin")
+        dire(w.journal.murs == 0, "ni une attente de mur")
+        dire(w.journal.question == "compile le projet",
+             "le bilan parlera toujours de ce que j'ai demandé")
+
+    asyncio.run(essai())
+
+
+# ─── TI : la bascule agit vraiment sur la session ───────────────────────────
+
+class ClientQuiRecoit(ClientDouble):
+    def __init__(self):
+        super().__init__()
+        self.recus = []
+
+    async def query(self, texte):
+        self.recus.append(texte)
+
+    async def connect(self):
+        pass
+
+    async def disconnect(self):
+        pass
+
+
+def la_bascule_change_vraiment_de_modele_et_repart():
+    import config
+    import worker as W
+    print("\n=== la conversation repart toute seule, sur un autre modèle ===")
+
+    async def essai():
+        w = W.Worker.__new__(W.Worker)
+        w.client = ClientQuiRecoit()
+        w._tableau = TableauMuet()
+        w.modele = config.MODELES["fable"][0]
+        w._modele_base = config.MODELES["fable"][0]
+        w._rendre_apres_tour = True
+        w.effort, w._ultracode_voulu = "medium", False
+        w.occupe, w.arret_demande, w.pompe_morte = False, False, False
+        w._credits_vus = "les crédits hors forfait sont épuisés"
+        w.journal, w.events = W.Journal(), asyncio.Queue()
+        w._veilleur, w._dernier_signe, w._paliers_dits = None, 0.0, set()
+        w.refus_credits = ""
+        w.session_id, w.reprise, w._can_use_tool = None, None, None
+        w._fond, w._agents, w._fond_du_tour, w._attente_fond = {}, {}, set(), {}
+        w._suivis = {}
+        w._pompe = None
+
+        mort = W.Journal(question="corrige le bug de reprise",
+                         credits="les crédits hors forfait sont épuisés",
+                         fin="error_during_execution")
+
+        async def sans_sdk():
+            import worker as module_worker
+
+            class Reconstruit(ClientQuiRecoit):
+                def __init__(self, options):
+                    super().__init__()
+
+            ancien = module_worker.ClaudeSDKClient
+            module_worker.ClaudeSDKClient = Reconstruit
+            try:
+                await w._changer_et_reprendre(mort, W.MODELE_DE_SECOURS)
+            finally:
+                module_worker.ClaudeSDKClient = ancien
+
+        await sans_sdk()
+
+        dire(w.modele == config.MODELES["opus"][0],
+             "la session tourne maintenant sur Opus, sans que j'aie touché à rien")
+        dire(w._modele_base == w.modele,
+             "et Opus devient la BASE : sinon le premier emprunt temporaire suivant "
+             "rendrait la main à Fable, c'est-à-dire au mur qu'on vient de contourner")
+        dire(w._rendre_apres_tour is False, "rien n'est prévu pour y revenir en fin de tour")
+        dire(w.effort == W.EFFORT_DE_SECOURS,
+             f"et on repart à « {W.EFFORT_DE_SECOURS} », pas au niveau d'avant")
+        dire(w.occupe is True and w.journal.bascules == 1,
+             "le tour est reparti, et il sait que c'est sa bascule")
+        dire(w.journal.question == "corrige le bug de reprise",
+             "sur MA demande, pas sur la phrase technique de reprise")
+        reprises = [d for g, d in w._tableau.lignes if g == "reprise_auto"]
+        dire(len(reprises) == 1 and reprises[0].get("bascule") is True,
+             "la page le montre comme une bascule, pas comme une énième reprise")
+        dit = reprises[0].get("texte", "") if reprises else ""
+        dire("Opus" in dit and "crédit" in dit.lower(),
+             f"et la ligne dit pourquoi ET sur quoi on repart — « {dit} »")
+        dire(reprises and reprises[0].get("attente") == 0,
+             "sans annoncer d'heure : il n'y a rien à attendre, c'est tout l'écart "
+             "avec le mur de quota")
+        dire(bool(w.client.recus), "la demande est effectivement repartie vers Claude")
+
+    asyncio.run(essai())
+
+
+def le_choix_entre_attendre_et_changer_se_fait_dans_le_bon_ordre():
+    import config
+    import worker as W
+    print("\n=== crédits d'abord, mur ensuite : un tour Fable mort porte souvent les deux ===")
+
+    async def essai():
+        w = W.Worker.__new__(W.Worker)
+        w.modele = config.MODELES["fable"][0]
+        w._credits_vus, w.arret_demande, w.quota = "", False, None
+        w._tableau = TableauMuet()
+
+        lances = []
+
+        async def bascule(mort, cle):
+            lances.append(("bascule", cle))
+
+        async def attendre(mort, attente=None):
+            lances.append(("attendre", attente))
+
+        w._changer_et_reprendre, w._reprendre = bascule, attendre
+
+        import time as _t
+        deux = W.Journal(question="x", fin="error_during_execution", api_statut=429,
+                         credits="plus de crédits", remise_a_zero=_t.time() + 3600)
+        dire(w._relancer_ou_finir(deux, False) is True, "on repart, dans les deux cas")
+        await asyncio.sleep(0)  # la reprise part en tâche : il faut la laisser démarrer
+        dire(lances and lances[0][0] == "bascule",
+             "mais c'est la BASCULE qui part : attendre la réouverture d'une fenêtre "
+             "ne rendrait pas les crédits")
+
+        lances.clear()
+        w2 = W.Worker.__new__(W.Worker)
+        w2.modele = config.MODELES["opus"][0]
+        w2._credits_vus, w2.arret_demande, w2.quota = "", False, None
+        w2._tableau = TableauMuet()
+        w2._changer_et_reprendre, w2._reprendre = bascule, attendre
+        mur = W.Journal(question="x", fin="error_during_execution", api_statut=429,
+                        remise_a_zero=_t.time() + 3600)
+        dire(w2._relancer_ou_finir(mur, False) is True, "un vrai mur repart aussi")
+        await asyncio.sleep(0)
+        dire(lances and lances[0][0] == "attendre",
+             "et lui ATTEND : rien n'a changé pour la panne de 1.50")
+
+    asyncio.run(essai())
+
+
+def revenir_a_fable_a_la_main_oublie_le_refus():
+    import config
+    import worker as W
+    print("\n=== un compte rechargé n'est pas condamné pour le reste de la session ===")
+
+    async def essai():
+        w = W.Worker.__new__(W.Worker)
+        w.client = ClientQuiRecoit()
+        w._tableau = TableauMuet()
+        w.modele = config.MODELES["opus"][0]
+        w._modele_base = config.MODELES["opus"][0]
+        w.effort, w.refus_credits = "xhigh", ""
+        w._credits_vus = "les crédits hors forfait sont épuisés"
+        await w.changer_modele("fable", temporaire=False)
+        dire(w._credits_vus == "",
+             "y revenir à la main efface le refus entendu tout à l'heure : sans ça, la "
+             "première panne venue rebasculerait sur Opus sans raison")
+
+    asyncio.run(essai())
+
+
+# ─── TF : le parcours tel que je le vis ─────────────────────────────────────
+
+def je_dicte_sur_fable_les_credits_lachent_et_ca_continue():
+    """« Je dicte, les crédits tombent à sec, et la conversation continue toute seule. »
+
+    Le parcours entier dans la vraie pompe : un tour qui meurt sur un refus de dépassement,
+    la bascule, et le tour suivant qui aboutit. Ce que je dois constater : UN seul bilan,
+    celui de la réponse — pas un échec suivi d'un silence.
+    """
+    import config
+    import worker as W
+    from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
+    try:
+        from claude_agent_sdk import RateLimitEvent
+    except ImportError:
+        print("\n(le SDK installé ne publie pas RateLimitEvent — parcours sauté)")
+        return
+
+    print("\n=== fonctionnel : je dicte sur Fable, et ça finit sur Opus ===")
+
+    class ClientScenarise:
+        def __init__(self, scenes):
+            self.scenes = [list(s) for s in scenes]
+            self.envoyes, self.file = [], asyncio.Queue()
+
+        async def connect(self):
+            pass
+
+        async def disconnect(self):
+            pass
+
+        async def set_model(self, identifiant):
+            pass
+
+        async def query(self, texte):
+            self.envoyes.append(texte)
+            for m in (self.scenes.pop(0) if self.scenes else []):
+                await self.file.put(m)
+
+        async def receive_messages(self):
+            while True:
+                yield await self.file.get()
+
+    def fin(subtype="success", api=None, texte=None):
+        return ResultMessage(subtype=subtype, duration_ms=10, duration_api_ms=5,
+                             is_error=subtype != "success", num_turns=1, session_id="s",
+                             total_cost_usd=0.0, errors=([texte] if texte else []),
+                             api_error_status=api)
+
+    async def parcours():
+        tab = TableauMuet()
+        w = W.Worker(tableau=tab)
+        w.modele = config.MODELES["fable"][0]
+        w._modele_base = config.MODELES["fable"][0]
+        w.effort = "medium"
+        limite = RateLimitEvent(
+            rate_limit_info=type("I", (), {
+                "status": "rejected", "resets_at": 0, "rate_limit_type": "overage",
+                "overage_status": "rejected",
+                "overage_disabled_reason": "Overage limit reached"})(),
+            uuid="u-1", session_id="s")
+        client = ClientScenarise([
+            [limite, fin("error_during_execution", texte="overage rejected")],
+            [AssistantMessage(content=[TextBlock(text="voilà, c'est corrigé")], model="opus"),
+             fin("success")],
+        ])
+        w.client = client
+
+        import worker as module_worker
+        ancien = module_worker.ClaudeSDKClient
+        module_worker.ClaudeSDKClient = lambda options: client
+        pompe = asyncio.create_task(w._drainer())
+        recu = []
+
+        async def ecouter():
+            while True:
+                recu.append(await w.events.get())
+
+        oreille = asyncio.create_task(ecouter())
+        try:
+            await w.envoyer("corrige le bug de reprise")
+            fini = asyncio.get_running_loop().time() + 5.0
+            while asyncio.get_running_loop().time() < fini:
+                if any(g == "fin" for g, _ in recu):
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            oreille.cancel()
+            pompe.cancel()
+            module_worker.ClaudeSDKClient = ancien
+
+        fins = [j for g, j in recu if g == "fin"]
+        dire(len(fins) == 1,
+             f"je n'entends qu'UN bilan, pas un échec puis plus rien ({len(fins)})")
+        dire(fins and fins[0].fin == "success",
+             "et c'est celui du tour qui a abouti — la conversation est allée au bout")
+        dire(fins and fins[0].question == "corrige le bug de reprise",
+             "il parle de ma demande, pas de la phrase technique de reprise")
+        dire(fins and fins[0].bascules == 1, "il garde la trace qu'on a changé de modèle")
+        dire(w.modele == config.MODELES["opus"][0],
+             "la conversation tourne maintenant sur Opus, sans un geste de ma part")
+        dire(w.effort == W.EFFORT_DE_SECOURS,
+             f"et à « {W.EFFORT_DE_SECOURS} » : un niveau élevé, comme demandé")
+        genres = [g for g, _ in tab.lignes]
+        dire("reprise_auto" in genres,
+             "la page montre la bascule au lieu de la subir en silence")
+        dire("attente_quota" not in genres,
+             "et SURTOUT elle n'annonce aucun rendez-vous : des crédits ne se rouvrent pas")
+        dire(len(client.envoyes) == 2, "Claude a bien reçu une deuxième demande")
+
+    asyncio.run(parcours())
+
+
 def main():
     le_couple_qui_vide_le_compte_est_nomme()
     au_demarrage_la_session_s_ouvre_quand_meme()
     les_deux_portes_refusent()
     ultracode_reste_ultracode()
+    des_credits_a_sec_ne_se_confondent_pas_avec_un_quota_plein()
+    le_sdk_annonce_le_depassement_et_on_le_lit()
+    on_ne_bascule_que_quand_ca_repare_quelque_chose()
+    on_repart_haut_et_jamais_plus_bas()
+    en_ultracode_on_tranche_au_lieu_de_demander()
+    les_trois_compteurs_ne_se_melangent_pas()
+    la_bascule_change_vraiment_de_modele_et_repart()
+    le_choix_entre_attendre_et_changer_se_fait_dans_le_bon_ordre()
+    revenir_a_fable_a_la_main_oublie_le_refus()
+    je_dicte_sur_fable_les_credits_lachent_et_ca_continue()
     print("\nTOUT VERT" if ok else "\nDES ECHECS")
     sys.exit(0 if ok else 1)
 

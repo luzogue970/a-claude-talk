@@ -244,6 +244,15 @@ class Journal:
     # les deux n'ont pas la meme nature, donc pas le meme budget — trois reprises rapides
     # devant une coupure, une attente longue devant un mur.
     murs: int = 0
+    # Pourquoi le hors-forfait a ete refuse — "" quand il ne l'a pas ete. Un quota de
+    # forfait se rouvre a une date connue ; des credits achetes, non. Les deux pannes se
+    # ressemblent vues du dehors — le tour meurt sans rien rendre — et appellent des
+    # remedes opposes : l'une s'attend, l'autre se contourne.
+    credits: str = ""
+    # Combien de fois ce tour a change de modele pour repartir. Un TROISIEME compteur, a
+    # cote de `relances` et `murs`, pour la raison qui a deja servi : des budgets melanges
+    # font qu'aucun n'atteint jamais sa borne, et la boucle est infinie.
+    bascules: int = 0
 
     def enchainer(self, *suivants: "Journal") -> "Journal":
         """Un seul journal pour la suite de tours qui n'en fait qu'un pour celui qui ecoute.
@@ -400,6 +409,32 @@ ATTENTE_QUOTA_MAX = 6 * 3600.0
 # s'est refermee tout de suite apres s'etre rouverte — donc que ce tour, a lui seul, ne
 # tient pas dedans : y revenir une troisieme fois ne ferait que recommencer.
 MURS_MAX = 1
+
+# Des credits epuises ne sont PAS un mur de quota, et c'est toute la difference de conduite.
+# Une fenetre de forfait se rouvre a une heure connue : attendre a un sens, c'est l'objet de
+# 1.50. Des credits achetes ne se rechargent pas tout seuls — attendre, c'est attendre pour
+# toujours. Le remede n'est donc pas la patience, c'est de changer de modele et de repartir.
+#
+# Opus, parce que c'est le plus capable de ceux que le forfait couvre, et que le forfait est
+# precisement ce qui reste quand les credits ont lache.
+MODELE_DE_SECOURS = "opus"
+# Et a quel niveau. Pas « celui qu'on avait » : on vient de perdre le modele le plus recent
+# au milieu d'un travail commence, et repartir un cran plus bas transformerait une panne de
+# facturation en une reponse moins bonne. On ne REDESCEND jamais non plus — quelqu'un qui
+# etait en « max » y reste.
+EFFORT_DE_SECOURS = "xhigh"
+# Une seule bascule par demande. Apres elle on est dans le forfait, donc la panne des credits
+# ne peut plus se reproduire : un deuxieme passage ici voudrait dire qu'on a mal lu la panne,
+# et insister ne la relirait pas mieux. Compteur SEPARE de `relances` et de `murs`, meme
+# lecon qu'eux : des budgets melanges font qu'aucun n'atteint jamais sa borne.
+BASCULES_MAX = 1
+# Ce qui, dans un message d'erreur, parle d'argent plutot que de debit. Troisieme filet
+# seulement : le premier est l'etat de depassement que le CLI publie lui-meme, le deuxieme
+# le code HTTP de la facturation. Celui-ci rattrape le cas ou la panne ne remonte qu'en
+# texte, et c'est deja arrive pour le 429.
+_SIGNE_CREDITS = re.compile(
+    r"cr[ée]dit|insufficient (?:fund|credit|balance)|payment required|"
+    r"billing|out of balance|solde insuffisant", re.I)
 RELANCE_APRES_PANNE = (
     "(reprise automatique : {raison}. Le tour précédent a été coupé en cours de route. "
     "Reprends exactement où tu en étais, sans refaire ce qui est déjà fait et sans me "
@@ -476,6 +511,26 @@ def mur_de_quota(journal: "Journal") -> bool:
     return journal.api_statut == 429
 
 
+def credits_a_sec(journal: "Journal") -> bool:
+    """Le tour s'est-il arrete faute de CREDITS, et non faute de quota ?
+
+    Les deux refus se ressemblent vus du dehors — le tour meurt sans rien rendre, souvent
+    avec un code de limite — et appellent des remedes opposes. D'ou trois signes, du plus
+    sur au moins sur :
+
+    - ce que le CLI publie lui-meme (`overage_status == "rejected"`), lu dans `_limite` et
+      pose sur le journal. C'est le seul qui soit explicite ET date ;
+    - le code HTTP de la facturation (402), qui ne veut dire que ca ;
+    - le texte de l'erreur, en dernier recours. Un signe faible, mais la panne du 429 a
+      deja montre qu'une limite peut n'arriver que sous cette forme.
+    """
+    if journal.credits:
+        return True
+    if journal.api_statut == 402:
+        return True
+    return any(_SIGNE_CREDITS.search(e or "") for e in journal.erreurs)
+
+
 # Les outils qui DELEGUENT. Pendant qu'ils tournent, le SDK fait remonter les appels
 # d'outils du delegue dans le MEME flux, avec `parent_tool_use_id` renseigne — c'est
 # documente comme « enough for a progress heartbeat ». On ne regardait pas ce champ : les
@@ -487,6 +542,20 @@ OUTILS_DELEGUES = ("Agent", "Task")
 # qu'il fait MAINTENANT et le chemin recent, pas un journal complet qui repartirait en
 # entier vers le telephone a chaque nouvel outil.
 ACTIONS_GARDEES = 30
+
+# L'age au-dela duquel une tache de fond n'est plus croyable. Mesure du 7 decembre 2026 :
+# un telephone affichait « 1 en arriere-plan » depuis sept heures sur une conversation au
+# repos. Rien ne tournait — la tache etait morte avec le processus qui la portait, et sa
+# notification de fin n'est jamais arrivee. Or une entree ne se referme QUE sur cette
+# notification : sans borne, « jamais » est une duree possible, et c'est celle qu'on avait.
+#
+# Six heures, parce que c'est deja la borne que la lecture du journal d'un workflow se
+# donnait — elle cessait simplement de REGARDER sans rien fermer, ce qui est le pire des
+# deux etats : plus personne ne sait ce qui se passe, et la pastille brille encore.
+FOND_AGE_MAX = 6 * 3600.0
+# A quelle cadence on balaie. Une tache de fond oubliee ne se voit pas autrement : la
+# conversation est au repos, donc aucun tour ne vient, donc aucun code ne repasse par la.
+PAS_DE_BALAYAGE = 60.0
 
 # Ce que le retour immediat d'un outil de fond dit de l'identifiant de la tache. C'est CET
 # identifiant que portera la notification de fin, jamais celui de l'outil.
@@ -515,9 +584,18 @@ def agents_du_journal(texte: str) -> list[dict]:
     l'agent, puis `result` ou `failed`. On ne lit que les lignes TERMINEES : la derniere
     peut etre en cours d'ecriture, et un JSON coupe au milieu n'est pas une erreur, c'est
     une ligne qu'on relira au prochain passage.
+
+    **Un agent est sa CLE, pas sa tentative.** Le `key` du CLI est l'empreinte stable de
+    l'etape — c'est lui qui sert a reprendre un workflow — tandis que `agentId` change a
+    chaque relance. Compte par identifiant, une etape rejouee trois fois faisait trois
+    agents, et les deux premieres tentatives restaient « en cours » pour toujours puisque
+    seul le dernier `result` porte leur libelle. Mesure le 8 decembre 2026 sur osu : la
+    carte annonçait **54 agents dont 31 actifs** la ou le journal n'en portait que 26, tous
+    finis sauf trois. Un compte faux dans ce sens-la est le pire des deux : il fait croire
+    qu'une machine de 4,7 Go porte trente agents, et il brouille ce que le travail coute.
     """
     agents: dict[str, dict] = {}
-    par_cle: dict[str, str] = {}
+    par_agent: dict[str, str] = {}
     for ligne in texte.split("\n")[:-1]:
         try:
             e = json.loads(ligne)
@@ -527,14 +605,15 @@ def agents_du_journal(texte: str) -> list[dict]:
             continue
         genre = e.get("type")
         if genre == "started":
-            ident = str(e.get("agentId") or e.get("key") or len(agents))
-            par_cle[str(e.get("key"))] = ident
-            agents[ident] = {"id": ident, "nom": str(e.get("label") or "agent"),
-                             "phase": str(e.get("phase") or ""), "etat": "en cours"}
+            ident = str(e.get("agentId") or "")
+            cle = str(e.get("key") or ident or len(agents))
+            par_agent[ident] = cle
+            agents[cle] = {"id": ident or cle, "nom": str(e.get("label") or "agent"),
+                           "phase": str(e.get("phase") or ""), "etat": "en cours"}
         elif genre in _ETATS_AGENT:
-            ident = str(e.get("agentId") or par_cle.get(str(e.get("key"))) or "")
-            if ident in agents:
-                agents[ident]["etat"] = _ETATS_AGENT[genre]
+            cle = str(e.get("key") or par_agent.get(str(e.get("agentId"))) or "")
+            if cle in agents:
+                agents[cle]["etat"] = _ETATS_AGENT[genre]
     return list(agents.values())
 
 
@@ -585,6 +664,71 @@ def fait_de_l_agent(fichier: Path, octets: int = FOND_QUEUE_OCTETS) -> tuple[str
     return dernier, combien
 
 
+# Au-dela de quoi un agent « en cours » qui n'ecrit plus une ligne cesse d'etre compte
+# comme actif. Trente minutes : une suite de tests au navigateur en prend dix, et « lent »
+# n'est pas « mort » — c'est la meme prudence que le lanceur de conversations. Mais un
+# agent tue net par le mur de quota, lui, n'ecrira plus jamais : son `started` n'a pas de
+# `result` et rien dans le journal ne dira jamais qu'il est parti.
+FOND_AGENT_MUET = 30 * 60.0
+
+
+def agent_muet(fichier: Path, seuil: float = FOND_AGENT_MUET,
+               maintenant: float | None = None) -> bool:
+    """Vrai quand le transcript de cet agent n'a plus bouge depuis trop longtemps.
+
+    Mesure le 8 decembre 2026 sur osu : trois agents de verification avaient ete coupes
+    par le mur de quota a 10 h 55, 17 h 49 et 4 h 53 — leurs transcripts n'avaient plus
+    une ligne depuis, et la carte les comptait toujours parmi les actifs. Un agent mort
+    ne se voit pas dans le journal du workflow ; il se voit a son silence.
+
+    Un transcript ABSENT n'est pas un silence : c'est un agent qui vient de demarrer et
+    n'a pas encore ecrit. Le compter mort eteindrait un agent a sa naissance.
+    """
+    try:
+        age = (time.time() if maintenant is None else maintenant) - fichier.stat().st_mtime
+    except OSError:
+        return False
+    return age > seuil
+
+
+def dossier_de_fond(sid: str | None) -> Path | None:
+    """Le dossier ou Claude Code range ce qu'ecrivent les taches de fond de cette session."""
+    if not sid:
+        return None
+    import journal
+    for fichier in journal.SESSIONS.glob(f"*/{sid}.jsonl"):
+        return fichier.parent / sid
+    return None
+
+
+def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None) -> float | None:
+    """La derniere seconde ou cette tache de fond a ecrit quelque chose. None si on ne sait pas.
+
+    Claude Code range chaque sortie sous le dossier de la session, et le NOM du fichier est
+    l'identifiant de la tache : `tool-results/<id>.txt` pour une commande lancee en fond,
+    `subagents/agent-<id>.jsonl` pour un sous-agent delegue, `subagents/workflows/<id>/`
+    pour un workflow. C'est la seule preuve de vie qui ne depende d'aucune notification —
+    or c'est precisement la notification qui manque quand une tache est tuee.
+
+    None n'est pas zero : un fichier qu'on ne trouve pas veut dire « on ne sait pas », et on
+    ne ferme jamais une tache sur une ignorance. Meme regle que `_fond_perime` devant une
+    fiche sans date.
+    """
+    base = dossier if dossier is not None else dossier_de_fond(sid)
+    if base is None:
+        return None
+    pistes = [base / "tool-results" / f"{cle}.txt",
+              base / "subagents" / f"agent-{cle}.jsonl",
+              base / "subagents" / "workflows" / cle / "journal.jsonl"]
+    dates = []
+    for piste in pistes:
+        try:
+            dates.append(piste.stat().st_mtime)
+        except OSError:
+            continue
+    return max(dates) if dates else None
+
+
 class Worker:
     """A long-lived Claude Code session plus an event queue the voice layer drains."""
 
@@ -604,6 +748,23 @@ class Worker:
     # niveau de la session : l'evenement arrive quand l'etat CHANGE, donc souvent bien
     # avant le tour qui se cognera au mur.
     _remise_vue = 0.0
+    # Le dernier refus de depassement annonce par le SDK — "" tant qu'il n'y en a pas eu.
+    # Garde au niveau de la session pour la meme raison que `_remise_vue` : l'evenement
+    # arrive quand l'etat CHANGE, donc souvent avant le tour qui en mourra.
+    _credits_vus = ""
+    # Vrai si ultracode a ete demande A LA MAIN dans cette session. L'ajustement automatique
+    # de l'effort ne peut pas le poser (complexite.JAMAIS_AUTO), et c'est voulu : un tour
+    # ultracode lance plusieurs agents et peut couter dix fois un tour normal. Mais quand on
+    # l'a demande et que Fable l'a fait refuser, la disparition de Fable rend le souhait
+    # exauçable — et c'est exactement ce que dit le refus : « l'un ou l'autre ».
+    _ultracode_voulu = False
+    # Vrai quand on a RENDU la parole au pied du mur en publiant l'heure de reouverture.
+    # C'est la seule chose qui autorise a l'eteindre au tour suivant : eteindre sans
+    # condition ferait apparaitre « attente_quota » dans le fil de TOUS les tours, y
+    # compris ceux qu'aucun mur n'a touches — et un etat qu'on publie sans l'avoir vecu
+    # est exactement le bruit qu'on apprend a ne plus lire. Pose sur la CLASSE pour la
+    # raison dite plus haut : plusieurs tests construisent un worker par `__new__`.
+    _mur_annonce = False
 
     def __init__(self, on_permission=None, on_question=None, tableau=None,
                  conversation=None):
@@ -651,6 +812,9 @@ class Worker:
         # nouvelle quand le redire a chaque tour n'en est pas une.
         self._seuils_dits: set[int] = set()
         self._pompe: asyncio.Task | None = None
+        # Le balayeur des taches de fond oubliees. Il tourne pour la vie de la session :
+        # c'est le seul chemin qui repasse par la quand la conversation est au repos.
+        self._balayeur: asyncio.Task | None = None
         self.modele = config.WORKER_MODEL
         self._modele_base = config.WORKER_MODEL
         self.effort = config.WORKER_EFFORT
@@ -660,7 +824,10 @@ class Worker:
         self.refus_credits = ""
 
     def _voir(self, genre: str, **donnees):
-        if self._tableau:
+        # getattr : les chemins d'entretien (balayage du fond, fermeture sur panne) passent
+        # par ici, et ils tournent aussi sur un Worker a peine construit. Un menage qui leve
+        # est pire que le desordre qu'il venait ranger.
+        if getattr(self, "_tableau", None):
             self._tableau.publier(genre, **donnees)
 
     # ─── le travail qui continue apres la reponse ────────────────────────────────
@@ -674,9 +841,29 @@ class Worker:
     # se referme que sur la notification de fin, qui arrive un tour plus tard ou jamais.
 
     def _fond_publier(self):
+        # « vu » est la PREUVE de vie, et c'est ce qui manquait : « Bash depuis 4,9 h » ne
+        # dit pas si quelque chose tourne encore, seulement depuis quand la fiche est
+        # ouverte. Une tache tuee par le mur de quota affichait donc exactement la meme
+        # ligne qu'un workflow qui ecrit sans arret. Ici, on relit la date du fichier que la
+        # tache ecrit elle-meme : c'est la seule chose que personne ne peut inventer.
+        # None veut dire « on ne sait pas », jamais « c'est mort ».
+        try:
+            sid = self._sid_vivant()
+        except Exception:
+            sid = None
+        dossier = dossier_de_fond(sid)
+        maintenant = time.time()
+
+        def vu(cle: str):
+            try:
+                date = preuve_de_vie(sid, cle, dossier=dossier)
+            except Exception:
+                return None
+            return None if date is None else round(max(0.0, maintenant - date), 1)
+
         self._voir("fond", taches=[
             {"id": c, "nom": t["nom"], "cible": t["cible"], "depuis": t["depuis"],
-             "agents": t.get("agents") or []}
+             "vu": vu(c), "agents": t.get("agents") or []}
             for c, t in self._fond.items()
         ])
 
@@ -711,6 +898,121 @@ class Worker:
             self._fond_publier()
         return parti
 
+    def _fond_muettes(self) -> list[str]:
+        """Les taches de fond dont plus RIEN n'ecrit une ligne — donc qui ne tournent plus.
+
+        Mesure le 8 decembre 2026 sur osu, et c'est la contradiction qu'on corrige : la
+        conversation repondait « rien a reprendre, le travail est fini » pendant que sa
+        propre carte annonçait trois taches en arriere-plan — une commande « depuis 4,9 h »
+        et un workflow « depuis 3 h ». Les trois avaient ete tuees net par le mur de quota.
+        Une tache tuee comme ça n'envoie jamais sa notification de fin : sa fiche reste
+        ouverte jusqu'au balayage des six heures, et pendant tout ce temps la page et la
+        reponse se contredisent sous les yeux de celui qui lit.
+
+        `FOND_AGE_MAX` ferme ce qui est vieux ; ceci ferme ce qui est MORT, et les deux ne
+        se confondent pas — un workflow de cinq heures qui ecrit sans arret est vivant.
+
+        Ce qu'on risque en se trompant est volontairement le petit cote : une commande de
+        fond vraiment silencieuse pendant une demi-heure perd sa pastille, et c'est tout —
+        sa notification de fin, si elle arrive, relance le tour comme avant. Un fantome,
+        lui, fait mentir la page pendant des heures.
+        """
+        sid = self._sid_vivant()
+        muettes = []
+        for cle, tache in self._fond.items():
+            vu = preuve_de_vie(sid, cle)
+            if vu is not None and time.time() - vu > FOND_AGENT_MUET:
+                muettes.append(cle)
+        return muettes
+
+    def _fond_perime(self) -> list[str]:
+        """Les taches trop vieilles pour etre encore croyables — voir FOND_AGE_MAX."""
+        vieux = time.time() - FOND_AGE_MAX
+        # Une fiche SANS date n'est pas une fiche vieille : c'est une fiche dont on ne sait
+        # rien. Les traiter comme nees a l'epoque Unix fermerait d'un coup une tache qui
+        # tourne peut-etre tres bien — or ce balayage existe pour fermer ce qu'on SAIT mort.
+        dates = ((c, float(t.get("depuis") or 0.0)) for c, t in self._fond.items())
+        return [c for c, d in dates if 0.0 < d < vieux]
+
+    def _fond_balayer(self) -> bool:
+        """Fermer ce qui a passe l'age, et ce qui n'ecrit plus rien. Vrai si quelque chose part."""
+        parti = False
+        try:
+            muettes = self._fond_muettes()
+        except Exception:
+            muettes = []
+            log.debug("preuve de vie des taches de fond illisible", exc_info=True)
+        if muettes:
+            log.warning("taches de fond muettes depuis plus de %s min : %s",
+                        round(FOND_AGENT_MUET / 60), ", ".join(muettes))
+            self._voir("log", niveau="INFO", source="fond",
+                       texte=(f"{len(muettes)} tâche(s) en arrière-plan n'ont plus écrit une "
+                              f"ligne depuis {round(FOND_AGENT_MUET / 60)} min : je les "
+                              "ferme. Rien ne tournait plus — c'est ce qui faisait dire à la "
+                              "page « ça travaille » sur une conversation au repos."))
+            parti = self._fond_fermer(*muettes)
+        perimes = self._fond_perime()
+        if not perimes:
+            return parti
+        log.warning("taches de fond perimees apres %s h : %s",
+                    round(FOND_AGE_MAX / 3600), ", ".join(perimes))
+        self._voir("log", niveau="INFO", source="fond",
+                   texte=(f"{len(perimes)} tâche(s) en arrière-plan ouvertes depuis plus de "
+                          f"{round(FOND_AGE_MAX / 3600)} h sans se terminer : je les ferme. "
+                          "Rien ne les tenait à jour, donc rien ne tournait plus."))
+        return self._fond_fermer(*perimes)
+
+    async def _balayer_le_fond(self):
+        """Le seul chemin qui repasse par la quand la conversation est au repos.
+
+        Tout le reste — fin de tour, notification, lecture d'un journal de workflow — demande
+        qu'il se passe quelque chose. Or le defaut qu'on corrige se voit precisement quand il
+        ne se passe plus rien : le telephone montre « ça tourne » sur une conversation qui
+        dort depuis sept heures, et aucun evenement ne viendra plus la detromper.
+        """
+        while True:
+            await asyncio.sleep(PAS_DE_BALAYAGE)
+            try:
+                self._fond_balayer()
+            except Exception:
+                log.debug("balayage des taches de fond impossible", exc_info=True)
+
+    def _fond_tout_fermer(self, pourquoi: str) -> bool:
+        """Le processus qui portait ces taches n'existe plus : elles sont finies, toutes.
+
+        Reconstruire le client — « débloque », un changement d'effort, un changement de
+        conversation — remplace le processus Claude Code, et avec lui TOUT ce qu'il faisait
+        tourner en arriere-plan. Aucune notification de fin n'arrivera jamais pour ces
+        taches-la : celle qui l'aurait envoyee est morte. Les laisser ouvertes est ce qui
+        produit la pastille « N en arrière-plan » qui ne s'eteint plus.
+
+        Defensif sur l'existence des attributs, et c'est voulu : un des appelants est
+        `_clore_sur_panne`, le chemin de la liaison morte. Un menage qui leve une exception
+        sur le chemin de la panne aggrave exactement ce qu'il vient reparer — et plusieurs
+        tests construisent un worker par `__new__` pour n'eprouver qu'une decision.
+        """
+        fond = getattr(self, "_fond", None)
+        agents = getattr(self, "_agents", None)
+        if fond is None and agents is None:
+            return False
+        if not fond and not agents:
+            return False
+        if fond:
+            log.info("%s taches de fond fermees : %s", len(fond), pourquoi)
+            self._voir("log", niveau="INFO", source="fond",
+                       texte=(f"{len(fond)} tâche(s) en arrière-plan fermées : "
+                              f"{pourquoi}."))
+            self._fond_fermer(*list(fond))
+        # Les delegues du tour en cours partent avec, et pour la meme raison : c'est le
+        # meme processus qui les portait.
+        if agents:
+            agents.clear()
+            self._agents_publier()
+        for reste in ("_attente_fond", "_fond_du_tour"):
+            if getattr(self, reste, None):
+                getattr(self, reste).clear()
+        return True
+
     async def _fond_suivre(self, cle: str, journal: Path):
         """Relire le journal d'un workflow tant que la tache est ouverte.
 
@@ -722,7 +1024,7 @@ class Worker:
         dossier = journal.parent
         connus: dict[str, dict] = {}
         dernier: list[dict] | None = None
-        limite = time.monotonic() + 6 * 3600
+        limite = time.monotonic() + FOND_AGE_MAX
         while cle in self._fond and time.monotonic() < limite:
             try:
                 agents = agents_du_journal(journal.read_text(encoding="utf-8"))
@@ -735,8 +1037,13 @@ class Worker:
                 # c'est tout ce qu'il faut pour dire « celui-la rame depuis huit minutes ».
                 a["depuis"] = ancien.get("depuis") or time.time()
                 if a["etat"] == "en cours":
-                    a["fait"], a["combien"] = fait_de_l_agent(
-                        dossier / f"agent-{a['id']}.jsonl")
+                    piste = dossier / f"agent-{a['id']}.jsonl"
+                    a["fait"], a["combien"] = fait_de_l_agent(piste)
+                    # Muet, pas fini : l'etat est REVERSIBLE, donc un agent qui se reveille
+                    # et reecrit redevient actif au passage suivant. Dire « fini » d'un
+                    # silence serait annoncer un resultat qui n'existe pas.
+                    if agent_muet(piste):
+                        a["etat"] = "muet"
                 else:
                     # Un agent fini garde sa derniere action plutot que de redevenir muet :
                     # relire son transcript ne dirait plus rien de nouveau, et une ligne qui
@@ -749,6 +1056,12 @@ class Worker:
                 self._fond[cle]["agents"] = agents
                 self._fond_publier()
             await asyncio.sleep(self.PAS_SUIVI)
+        # Sortir de la boucle sur la LIMITE, c'est cesser de regarder une tache qu'on laisse
+        # ouverte : le pire des deux etats. Plus personne ne dira ce qu'elle fait, et la
+        # pastille continuera d'affirmer qu'elle tourne. Si elle est encore la apres six
+        # heures, elle ne finira pas — on la ferme en meme temps qu'on cesse de la suivre.
+        if cle in self._fond:
+            self._fond_balayer()
 
     # ─── ce que font les delegues, pendant qu'ils le font ────────────────────────
     #
@@ -820,6 +1133,10 @@ class Worker:
         terminee, on est deja dans la chaine que j'ecoute en une fois, et tout ce qui tourne
         encore la prolonge.
         """
+        # Avant de compter : une tache qui a passe l'age n'a pas a prolonger ce tour. Sans
+        # cette ligne, une entree jamais refermee rend « il reste du travail » a chaque fin
+        # de tour, pour toujours — et la voix se tait en attendant un bilan qui ne viendra pas.
+        self._fond_balayer()
         suivies = (set(self._fond) if self.journal.question == RELANCE_DE_FOND
                    else self._fond_du_tour & set(self._fond))
         return [f"{t['nom']} {t['cible']}".strip()
@@ -987,6 +1304,20 @@ class Worker:
         "travail, va au fond des choses. Elle s'applique toujours à la PAROLE : quel que soit "
         "le nombre d'agents lancés, la réponse dite à voix haute reste de deux à quatre "
         "phrases, et un travail long rend la parole en chemin au lieu de disparaître."
+        "\n\n"
+        "Et tu ne t'arrêtes pas pour poser une question. L'utilisateur a lancé ce "
+        "travail pour qu'il se fasse tout seul, souvent sans personne devant l'écran : "
+        "une question posée au milieu, c'est le chantier arrêté jusqu'au lendemain. "
+        "Devant une ambiguïté, tu tranches comme le ferait un collègue qui connaît le "
+        "projet, tu écris l'hypothèse retenue dans le code ou le commit, et tu continues "
+        "jusqu'à l'étiquette. Les choix d'approche, de nommage, de périmètre, de "
+        "bibliothèque, l'ordre des chantiers : tu les prends. La seule chose qui "
+        "t'arrête vraiment, c'est une action DESTRUCTRICE et difficile à défaire sur "
+        "cette machine ou sur les serveurs — effacer des données, réécrire un historique "
+        "git déjà poussé, forcer un push, toucher à des secrets, arrêter un service dont "
+        "dépend quelqu'un d'autre. Là, tu ne demandes pas non plus : tu fais le reste du "
+        "travail, tu laisses cette action-là de côté, et tu la signales en une ligne à la "
+        "fin."
     )
 
     def _consignes(self, niveau: str) -> str:
@@ -1138,6 +1469,14 @@ class Worker:
         self.client = ClaudeSDKClient(self._options(reprendre=sid))
         await self.client.connect()
         self._pompe = asyncio.create_task(self._drainer())
+        self._balayeur = asyncio.create_task(self._balayer_le_fond())
+        # L'ETAT vide, publie tout de suite. Un etat jamais publie n'est pas rejoue a la
+        # reconnexion : une page ouverte depuis la veille gardait donc les taches de
+        # l'agent PRECEDENT, et rien dans le rejeu ne venait la detromper — le nouvel agent
+        # n'ayant rien a dire sur un sujet dont il n'a jamais parle. « Rien ne tourne » est
+        # une information, et c'est celle qui manquait.
+        self._fond_publier()
+        self._agents_publier()
 
     async def _drainer(self):
         """Turn SDK messages into voice-layer events and dashboard lines.
@@ -1265,10 +1604,108 @@ class Worker:
                            quand=time.time() + (fin - time.monotonic()),
                            texte=f"reprise prévue {_dire_heure(time.time() + fin - time.monotonic())}")
 
+    def _bascule_de_credits(self, mort: Journal) -> str | None:
+        """Sur quel modèle repartir quand les crédits ont lâché — None s'il n'y a pas lieu.
+
+        Trois conditions, et chacune a sa raison d'être :
+
+        - **la panne est bien celle-là.** On regarde le tour mort, et aussi ce que la
+          session a entendu avant lui : le refus de dépassement arrive quand l'état change,
+          donc souvent un tour trop tôt pour être inscrit sur celui qui en meurt.
+        - **on est sur un modèle hors forfait.** Seul lui peut manquer de crédits. Déjà dans
+          le forfait, changer de modèle ne répare rien — et c'est ce test qui empêche la
+          boucle : après la bascule, la condition est fausse pour toujours.
+        - **on n'a pas déjà basculé pour cette demande.**
+        """
+        if not (mort.credits or self._credits_vus or credits_a_sec(mort)):
+            return None
+        if not config.cle_de_modele_hors_forfait(self.modele):
+            return None
+        if mort.bascules >= BASCULES_MAX:
+            log.warning("crédits épuisés : déjà basculé une fois, on s'arrête là")
+            return None
+        return MODELE_DE_SECOURS
+
+    def _effort_de_secours(self) -> str:
+        """À quel niveau repartir. « Élevé », dit la consigne — reste à dire lequel.
+
+        Ultracode seulement s'il a été DEMANDÉ dans cette session : il lance plusieurs
+        agents sur le même tour, donc il ne se décide pas tout seul au milieu d'une panne.
+        Mais s'il a été demandé, c'est très probablement Fable qui l'avait fait refuser — et
+        Fable vient justement de partir.
+        """
+        if self._ultracode_voulu:
+            return config.ULTRACODE
+        echelle = ("low", "medium", "high", "xhigh", "max")
+        if self.effort in echelle and echelle.index(self.effort) > echelle.index(EFFORT_DE_SECOURS):
+            # Déjà plus haut : on ne redescend pas quelqu'un qui avait choisi « maximum ».
+            return self.effort
+        return EFFORT_DE_SECOURS
+
+    async def _changer_et_reprendre(self, mort: Journal, cle: str):
+        """Repartir sur un autre modèle, tout de suite, sans rien demander à personne.
+
+        Pas d'attente, et c'est tout l'écart avec `_reprendre` : il n'y a rien à attendre.
+        Des crédits épuisés ne se rechargent pas d'eux-mêmes, donc la seconde qu'on
+        patienterait serait une seconde perdue, et l'heure qu'on annoncerait serait fausse.
+        """
+        raison = mort.credits or self._credits_vus or "les crédits hors forfait sont épuisés"
+        perdu = config.MODELES.get(config.cle_du_modele(self.modele), ("", self.modele))[1]
+        niveau = self._effort_de_secours()
+        try:
+            if self.occupe or self.arret_demande or not self.client:
+                log.info("bascule abandonnée : le tour a repris sans elle")
+                return
+            # Le modèle D'ABORD, et l'ordre n'est pas indifférent. `changer_effort`
+            # reconstruit le client sur `self.modele`, donc il emporte le nouveau modèle
+            # avec lui ; surtout, il refuse le couple Fable+ultracode — demander l'effort
+            # tant que Fable est encore en place ferait refuser précisément le souhait
+            # qu'on venait exaucer.
+            libelle = await self.changer_modele(cle, temporaire=False)
+            if not libelle:
+                log.error("bascule impossible : %s refusé", cle)
+                mort.erreurs = [*mort.erreurs, f"crédits épuisés, et {cle} refusé"]
+                await self.events.put(("fin", mort))
+                return
+            # Le modèle de secours devient la BASE. Sans cette ligne, le premier emprunt
+            # temporaire suivant rendrait la main à Fable en fin de tour — c'est-à-dire au
+            # mur qu'on vient de contourner, et sans que rien ne le dise.
+            self._modele_base = self.modele
+            self._rendre_apres_tour = False
+            if niveau != self.effort:
+                await self.changer_effort(niveau)
+            self._voir("reprise_auto", essai=mort.bascules + 1, sur=BASCULES_MAX,
+                       attente=0, bascule=True, modele=self.modele, effort=self.effort,
+                       texte=(f"{raison} — {perdu} ne peut plus répondre. Je reprends tout "
+                              f"seul en {libelle}, à l'effort "
+                              f"{config.EFFORTS[self.effort][1].split('—')[0].strip()}, "
+                              "sans rien te redemander."))
+            log.warning("crédits épuisés : bascule sur %s (%s)", cle, niveau)
+            relance = (mort.question if mort.tour_blanc() and mort.question
+                       else RELANCE_APRES_PANNE.format(raison=raison))
+            await self.envoyer(relance, reprise=mort, bascule=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Même filet que la reprise : sans ce `fin`, le tour mort ne rend jamais de
+            # bilan, le micro reste fermé et la conversation s'arrête en silence.
+            log.exception("la bascule de modèle a échoué")
+            mort.erreurs = [*mort.erreurs, f"bascule de modèle impossible ({exc})"]
+            mort.bascules = BASCULES_MAX
+            await self.events.put(("fin", mort))
+
     def _relancer_ou_finir(self, journal_: Journal, arret_voulu: bool) -> bool:
         """Vrai si une reprise a ete lancee — donc si on ne rend PAS la parole maintenant."""
         if arret_voulu or not reprenable(journal_):
             return False
+        # Les credits AVANT le mur : un tour Fable tue par le depassement porte souvent un
+        # 429 lui aussi, et le lire comme un mur ferait attendre une reouverture qui ne
+        # rouvrira rien. La panne la plus specifique se traite la premiere.
+        secours = self._bascule_de_credits(journal_)
+        if secours:
+            asyncio.get_running_loop().create_task(
+                self._changer_et_reprendre(journal_, secours))
+            return True
         attente = self._attente_de_mur(journal_)
         if attente is not None:
             # Un mur se traverse en attendant, pas en insistant. Et au-dela d'une demi-
@@ -1277,6 +1714,19 @@ class Worker:
             if journal_.murs >= MURS_MAX or attente > ATTENTE_QUOTA_MAX:
                 log.warning("mur de quota : abandon (murs=%s, attente=%ss)",
                             journal_.murs, round(attente))
+                # Rendre la parole n'est pas se taire. Je n'y retourne pas moi-meme — c'est
+                # la decision d'au-dessus, et elle ne change pas — mais le superviseur, lui,
+                # doit savoir QUAND la fenetre se rouvre : c'est lui qui veille la nuit, et
+                # il ne relance jamais sans rendez-vous ECRIT. Sans cette ligne, un
+                # ultracode laisse pour la nuit s'arretait au deuxieme mur sans que rien
+                # nulle part ne puisse le reprendre : la conversation s'affichait « prete »
+                # avec un chantier en plan, et il fallait venir lui dire « reprends » a la
+                # main au reveil. Le message, c'est lui qui le refera — et un tour neuf
+                # repart avec `murs` a zero, donc une attente de plus lui est permise.
+                reprise_a = time.time() + attente
+                self._voir("attente_quota", actif=True, quand=reprise_a,
+                           texte=f"reprise prévue {_dire_heure(reprise_a)}")
+                self._mur_annonce = True
                 return False
             asyncio.get_running_loop().create_task(self._reprendre(journal_, attente))
             return True
@@ -1352,6 +1802,10 @@ class Worker:
         une conversation intacte — le contexte est sur disque, pas dans ce processus.
         """
         self.pompe_morte = True
+        # Le processus qui portait les taches de fond vient de tomber avec la pompe. Elles
+        # ne rendront jamais leur notification de fin : les garder ouvertes, c'est afficher
+        # « ça tourne » sur une liaison morte, et c'est l'etat qui durait des heures.
+        self._fond_tout_fermer("la liaison avec Claude Code est tombée")
         if not self.occupe:
             self._voir("erreur", niveau="ERROR", source="session",
                        texte=(f"{pourquoi} — « débloque » relance la liaison en gardant "
@@ -1540,6 +1994,11 @@ class Worker:
         relevé lu cinq minutes plus tôt. On la garde même sur un simple avertissement —
         c'est la date de la FENÊTRE, pas celle du refus — parce qu'au moment où le mur
         tombe, le tour est déjà mort et plus personne n'est là pour la demander.
+
+        Et le même objet porte l'autre panne, celle qui ne s'attend pas : `overage_status`
+        dit si le HORS-FORFAIT est encore payable. Un quota plein se rouvre à une heure
+        écrite ; des crédits épuisés, non. On les lit donc séparément, parce qu'ils se
+        soignent de deux façons opposées.
         """
         info = getattr(message, "rate_limit_info", None)
         if info is None:
@@ -1553,6 +2012,33 @@ class Worker:
             self._voir("log", niveau="WARNING", source="quota",
                        texte=f"fenêtre {quelle} pleine — remise à zéro "
                              f"{_dire_heure(remise) or 'inconnue'}")
+        self._lire_les_credits(info)
+
+    def _lire_les_credits(self, info) -> str:
+        """Ce que le SDK dit des crédits hors forfait. Renvoie la raison, ou "".
+
+        Deux formes, parce que le SDK en publie deux et qu'elles ne se recouvrent pas :
+        `overage_status == "rejected"` est l'état du dépassement lui-même, et un refus dont
+        le `rate_limit_type` vaut « overage » est la même nouvelle dite par l'autre bout.
+        Lire une seule des deux, c'est rater la moitié des cas pour une économie de rien.
+        """
+        refuse = (getattr(info, "overage_status", "") == "rejected"
+                  or (getattr(info, "rate_limit_type", "") == "overage"
+                      and getattr(info, "status", "") == "rejected"))
+        if not refuse:
+            return ""
+        # La phrase est française et le détail du SDK vient entre parenthèses, pas
+        # l'inverse : cette raison-là finit dite à voix haute et affichée sur la page, et
+        # « Overage is disabled for this organization » tout seul ne se comprend pas quand
+        # on tient un téléphone au milieu d'un travail qui vient de s'arrêter.
+        detail = (getattr(info, "overage_disabled_reason", "") or "").strip()
+        raison = "les crédits hors forfait sont épuisés" + (f" ({detail})" if detail else "")
+        if raison != self._credits_vus:
+            log.warning("crédits hors forfait refusés : %s", raison)
+            self._voir("log", niveau="WARNING", source="crédits", texte=raison)
+        self._credits_vus = raison
+        self.journal.credits = raison
+        return raison
 
     def _quand_ca_rouvre(self, mort: "Journal") -> float:
         """L'heure de réouverture, par ordre de fraîcheur : ce que le tour a entendu, ce
@@ -1719,7 +2205,8 @@ class Worker:
                    recu=recu or None)
         self._veiller_au_contexte()
 
-    async def envoyer(self, texte: str, reprise: Journal | None = None, mur: bool = False):
+    async def envoyer(self, texte: str, reprise: Journal | None = None, mur: bool = False,
+                      bascule: bool = False):
         """Queued server-side if a turn is already running, so he can speak mid-work.
 
         Si la liaison est morte, on relance AVANT d'envoyer plutot que de laisser la phrase
@@ -1739,8 +2226,9 @@ class Worker:
                 return
         self.arret_demande = False
         if not self.occupe:
-            # Deux compteurs, parce que deux pannes : une coupure se retente vite et
-            # trois fois, un mur de quota s'attend une fois et longtemps. Les melanger
+            # TROIS compteurs, parce que trois pannes : une coupure se retente vite et
+            # trois fois, un mur de quota s'attend une fois et longtemps, des credits
+            # epuises se contournent une fois en changeant de modele. Les melanger
             # faisait qu'un mur mangeait les reprises rapides dont la coupure suivante
             # aurait eu besoin.
             #
@@ -1752,14 +2240,23 @@ class Worker:
             self.journal = (Journal(question=texte) if reprise is None else Journal(
                 question=reprise.question, outils=list(reprise.outils),
                 textes=list(reprise.textes), refus=list(reprise.refus),
-                relances=reprise.relances + (0 if mur else 1),
-                murs=reprise.murs + (1 if mur else 0)))
+                relances=reprise.relances + (0 if (mur or bascule) else 1),
+                murs=reprise.murs + (1 if mur else 0),
+                bascules=reprise.bascules + (1 if bascule else 0)))
             self.occupe = True
             self._veille_demarrer()
             # The page shows work in progress instead of the voice announcing it. Spoken
             # milestones were removed: "toujours dessus, je viens de lancer cat" is noise
             # you cannot skim, where a header indicator is glanceable and silent.
             self._voir("travail", actif=True)
+            # Un tour qui demarre n'attend plus au pied du mur. L'etat reste allume quand on
+            # a RENDU la parole au mur (voir `_relancer_ou_finir`) : laisse tel quel, il
+            # ferait dire a la carte « arretee par le quota » sur une conversation en train
+            # de travailler, et le superviseur fermerait la session quatre-vingt-dix minutes
+            # apres une remise a zero deja passee.
+            if self._mur_annonce:
+                self._voir("attente_quota", actif=False, quand=0.0, texte="")
+                self._mur_annonce = False
         else:
             self.journal.question = f"{self.journal.question} / {texte}".strip(" /")
         await self.client.query(texte)
@@ -1791,6 +2288,12 @@ class Worker:
         refus = config.refus_du_couple(cle, self.effort)
         if refus:
             return self._refuser_le_couple(refus)
+        # Y revenir a la main, c'est dire qu'on sait ce qu'on fait : on oublie le refus de
+        # credits entendu tout a l'heure. Sans cette ligne, un compte rechargé resterait
+        # marque « a sec » pour le reste de la session, et la premiere panne venue
+        # rebasculerait sur Opus sans raison.
+        if config.cle_de_modele_hors_forfait(cle):
+            self._credits_vus = ""
         await self.client.set_model(identifiant)
         self.modele = identifiant
         self._rendre_apres_tour = temporaire and identifiant != self._modele_base
@@ -1830,6 +2333,11 @@ class Worker:
         if not entree or not self.client:
             return ""
         niveau, libelle = entree
+        # Retenu AVANT le refus, et c'est tout l'interet : le couple Fable+ultracode est
+        # refuse a cause de Fable, pas d'ultracode. Le souhait reste donc vrai, et le jour
+        # ou Fable disparait — crédits épuisés — il devient exauçable sans rien redemander.
+        if cle == config.ULTRACODE:
+            self._ultracode_voulu = True
         refus = config.refus_du_couple(config.cle_du_modele(self.modele), cle)
         if refus:
             return self._refuser_le_couple(refus)
@@ -1858,6 +2366,7 @@ class Worker:
         except Exception:
             # L'ancien client est déjà remplacé : son adieu qui rate ne concerne plus personne.
             pass
+        self._fond_tout_fermer("le changement d'effort a reconstruit la liaison")
         self._voir("effort", cle=cle, niveau=niveau, libelle=libelle)
         self._voir("efforts", **config.etat_efforts(cle))
         return libelle
@@ -1898,6 +2407,10 @@ class Worker:
         self.reprise = {"session_id": sid}
         self.journal = Journal()
         self._pompe = asyncio.create_task(self._drainer())
+        # Ce qui tournait appartenait a l'autre conversation ET a l'autre processus. Le
+        # garder afficherait, sur la conversation qu'on vient d'ouvrir, du travail qui n'est
+        # ni le sien ni vivant.
+        self._fond_tout_fermer("on a changé de conversation")
 
         if ancienne_pompe:
             ancienne_pompe.cancel()
@@ -1940,6 +2453,7 @@ class Worker:
         self.reprise = None
         self.journal = Journal()
         self._pompe = asyncio.create_task(self._drainer())
+        self._fond_tout_fermer("on a ouvert une conversation neuve")
 
         if ancienne_pompe:
             ancienne_pompe.cancel()
@@ -2019,6 +2533,8 @@ class Worker:
         self.journal = Journal()
         self._pompe = asyncio.create_task(self._drainer())
         self._voir("travail", actif=False)
+        self._fond_tout_fermer("la liaison a été relancée, le processus qui les portait "
+                               "n'existe plus")
 
         if ancienne_pompe:
             ancienne_pompe.cancel()
@@ -2035,6 +2551,8 @@ class Worker:
     async def stop(self):
         if self._pompe:
             self._pompe.cancel()
+        if self._balayeur:
+            self._balayeur.cancel()
         for suivi in self._suivis.values():
             suivi.cancel()
         self._suivis.clear()

@@ -23,6 +23,7 @@ import json
 import asyncio
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -31,6 +32,8 @@ os.environ.setdefault("VOIX_WORKDIR", str(Path(__file__).resolve().parent.parent
 from claude_agent_sdk import (AssistantMessage, ResultMessage, TextBlock, ToolResultBlock,
                               ToolUseBlock, UserMessage)
 
+from worker import FOND_AGE_MAX as W_FOND_AGE_MAX
+from worker import FOND_AGENT_MUET as W_FOND_AGENT_MUET
 from worker import RELANCE_DE_FOND, Worker
 
 ok = True
@@ -298,6 +301,182 @@ def les_agents_d_un_workflow_se_lisent_dans_son_journal():
          "un journal vide ou illisible ne donne aucun agent, sans erreur")
 
 
+def une_etape_rejouee_ne_fait_pas_trois_agents():
+    """TU — mesuré le 8 décembre 2026 sur osu, et le chiffre affiché était faux de dix.
+
+    La carte annonçait « 54 agents, 31 actifs » sur un workflow qui n'en portait que 26.
+    `agentId` change à chaque RELANCE d'une étape ; `key` est l'empreinte de l'étape, celle
+    qui sert à reprendre un workflow. Compté par identifiant, une étape rejouée trois fois
+    faisait trois agents — et les deux premières tentatives restaient « en cours » pour
+    toujours, puisque seul le dernier `result` porte leur numéro.
+
+    Un compte faux dans ce sens-là est le pire des deux : il fait croire qu'une machine de
+    4,7 Go porte trente agents, et il brouille ce que le travail coûte vraiment.
+    """
+    print("\n=== une étape rejouée ne fait pas trois agents ===")
+    from worker import agents_du_journal
+    journal = (
+        '{"type":"launched"}\n'
+        '{"type":"started","key":"kA","agentId":"a1","label":"impl:6","phase":"Impl"}\n'
+        '{"type":"started","key":"kB","agentId":"a2","label":"verification","phase":"Verif"}\n'
+        '{"type":"started","key":"kA","agentId":"a7","label":"impl:6","phase":"Impl"}\n'
+        '{"type":"started","key":"kA","agentId":"a9","label":"impl:6","phase":"Impl"}\n'
+        '{"type":"result","key":"kA","agentId":"a9","result":{}}\n'
+    )
+    agents = agents_du_journal(journal)
+    dire(len(agents) == 2, f"trois tentatives de la même étape font UN agent : {len(agents)}")
+    dire([a["etat"] for a in agents] == ["fini", "en cours"],
+         f"la dernière tentative donne l'état, les précédentes ne traînent pas : "
+         f"{[a['etat'] for a in agents]}")
+    dire(agents[0]["id"] == "a9",
+         "et l'identifiant retenu est celui de la DERNIÈRE tentative — c'est son "
+         "transcript, `agent-a9.jsonl`, qui dit ce que l'agent fait à cette seconde")
+
+
+def un_agent_tue_par_le_quota_cesse_d_etre_compte_actif():
+    """TU — un agent mort ne se voit pas dans le journal ; il se voit à son silence.
+
+    Mesuré le 8 décembre 2026 sur osu : trois agents de vérification avaient été coupés
+    net par le mur de quota à 10 h 55, 17 h 49 et 4 h 53. Un agent tué comme ça n'écrit
+    ni `result` ni `failed` — son `started` reste seul dans le journal pour toujours, et
+    la carte le comptait parmi les actifs. Rien ne tournait, et la page annonçait trente
+    agents au travail.
+    """
+    print("\n=== un agent tué par le quota cesse d'être compté actif ===")
+    import tempfile
+    from worker import FOND_AGENT_MUET, agent_muet
+    from tableau import resume_du_fond
+
+    with tempfile.TemporaryDirectory() as d:
+        frais = Path(d) / "agent-a1.jsonl"
+        frais.write_text("{}\n", encoding="utf-8")
+        vieux = Path(d) / "agent-a2.jsonl"
+        vieux.write_text("{}\n", encoding="utf-8")
+        os.utime(vieux, (0, time.time() - FOND_AGENT_MUET - 60))
+        dire(agent_muet(frais) is False, "un agent qui vient d'écrire n'est pas muet")
+        dire(agent_muet(vieux) is True,
+             f"un agent silencieux depuis plus de {int(FOND_AGENT_MUET // 60)} min l'est")
+        # Le cas qui compte le plus : un agent SANS transcript vient de démarrer. Le
+        # compter mort l'éteindrait à sa naissance.
+        dire(agent_muet(Path(d) / "agent-jamais-vu.jsonl") is False,
+             "un transcript absent n'est pas un silence : c'est un agent qui démarre")
+
+    etat = {"fond": {"taches": [{"nom": "Workflow", "cible": "revue", "depuis": 1.0, "agents": [
+        {"id": "a1", "nom": "impl:6", "phase": "Impl", "etat": "fini"},
+        {"id": "a2", "nom": "verification", "phase": "Verif", "etat": "muet"},
+        {"id": "a3", "nom": "impl:9", "phase": "Impl", "etat": "en cours"},
+    ]}]}}
+    resume = resume_du_fond(etat)
+    dire(resume["agents"] == 3 and resume["actifs"] == 1,
+         f"la carte garde les trois agents mais n'en dit qu'un actif : "
+         f"{resume['agents']} agents, {resume['actifs']} actif(s)")
+    dire(resume["quoi"][0]["phase"] == "Impl",
+         f"et la phase annoncée est celle de ce qui tourne VRAIMENT, pas celle d'un "
+         f"agent mort depuis six heures : {resume['quoi'][0]['phase']!r}")
+
+
+def une_tache_de_fond_qui_n_ecrit_plus_rien_se_ferme():
+    """TI — la contradiction du 8 décembre 2026, en deux captures d'écran.
+
+    La conversation répondait « Rien à reprendre : le travail est fini » et sa propre carte,
+    juste en dessous, annonçait trois tâches en arrière-plan — une commande « depuis 4,9 h »,
+    un workflow « depuis 3 h ». Les trois avaient été tuées par le mur de quota, et une tâche
+    tuée n'envoie jamais sa notification de fin : sa fiche restait ouverte six heures.
+
+    La preuve de vie est le fichier que la tâche écrit elle-même, sous le dossier de la
+    session. Pas de fichier du tout, c'est « on ne sait pas » — et on ne ferme jamais une
+    tâche sur une ignorance.
+    """
+    print("\n=== une tâche de fond qui n'écrit plus rien se ferme ===")
+    import tempfile
+    from worker import FOND_AGENT_MUET, preuve_de_vie
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "tool-results").mkdir()
+        (base / "subagents" / "workflows" / "wf9").mkdir(parents=True)
+        bash = base / "tool-results" / "b0c19h8ei.txt"
+        bash.write_text("sortie\n", encoding="utf-8")
+        wf = base / "subagents" / "workflows" / "wf9" / "journal.jsonl"
+        wf.write_text("{}\n", encoding="utf-8")
+        os.utime(wf, (0, time.time() - FOND_AGENT_MUET - 60))
+
+        dire(preuve_de_vie(None, "b0c19h8ei", base) is not None
+             and time.time() - preuve_de_vie(None, "b0c19h8ei", base) < 60,
+             "une commande de fond se date par sa sortie, `tool-results/<id>.txt`")
+        dire(time.time() - preuve_de_vie(None, "wf9", base) > FOND_AGENT_MUET,
+             "un workflow se date par son journal — muet depuis des heures ici")
+        dire(preuve_de_vie(None, "jamais-vue", base) is None,
+             "et une tâche dont on ne trouve aucune trace rend None, pas zéro : "
+             "on ne ferme jamais une fiche sur une ignorance")
+
+        w = neuf()
+        w._fond = {"b0c19h8ei": {"nom": "Bash", "cible": "re-arm", "depuis": time.time()},
+                   "wf9": {"nom": "Workflow", "cible": "auditer", "depuis": time.time()},
+                   "inconnue": {"nom": "Task", "cible": "finitions", "depuis": time.time()}}
+        w._sid_vivant = lambda: "sid"
+        import worker as W
+        vrai = W.dossier_de_fond
+        W.dossier_de_fond = lambda sid: base
+        try:
+            w._fond_balayer()
+        finally:
+            W.dossier_de_fond = vrai
+        dire(sorted(w._fond) == ["b0c19h8ei", "inconnue"],
+             f"la tâche morte part, la vivante et l'inconnue restent : {sorted(w._fond)}")
+
+
+def chaque_fiche_porte_sa_preuve_de_vie():
+    """TU — « est-ce que ces tâches tournent VRAIMENT ? », posée le 8 décembre 2026.
+
+    La fiche n'affichait que l'âge de la fiche — « Bash depuis 4,9 h ». Une tâche tuée par
+    le mur du quota et un workflow qui écrit sans arrêt donnaient exactement la même ligne :
+    rien, dans ce qui s'affichait, ne permettait de les distinguer. On publie donc l'âge du
+    dernier octet que la tâche a écrit elle-même.
+    """
+    print("\n=== chaque fiche porte sa preuve de vie ===")
+    import tempfile
+    from worker import FOND_AGENT_MUET
+    import worker as W
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "tool-results").mkdir()
+        vive = base / "tool-results" / "bviv.txt"
+        vive.write_text("ça avance\n", encoding="utf-8")
+        morte = base / "tool-results" / "bmor.txt"
+        morte.write_text("plus rien\n", encoding="utf-8")
+        os.utime(morte, (0, time.time() - FOND_AGENT_MUET - 60))
+
+        w = neuf()
+        w._fond = {"bviv": {"nom": "Bash", "cible": "tests", "depuis": time.time() - 17000},
+                   "bmor": {"nom": "Bash", "cible": "build", "depuis": time.time() - 17000},
+                   "rien": {"nom": "Agent", "cible": "cherche", "depuis": time.time()}}
+        w._sid_vivant = lambda: "sid"
+        vrai = W.dossier_de_fond
+        W.dossier_de_fond = lambda sid: base
+        try:
+            w._fond_publier()
+        finally:
+            W.dossier_de_fond = vrai
+
+        par_id = {t["id"]: t for t in w._tableau.dernier("fond")["taches"]}
+        dire(par_id["bviv"]["vu"] is not None and par_id["bviv"]["vu"] < 60,
+             "celle qui écrit encore le dit, et son chiffre ne vient pas de l'âge "
+             f"de la fiche : {par_id['bviv']['vu']} s")
+        dire(par_id["bmor"]["vu"] > FOND_AGENT_MUET,
+             "celle qui s'est tue le dit aussi — c'est ce qu'on ne pouvait pas voir")
+        dire(par_id["rien"]["vu"] is None,
+             "et sans aucune trace c'est None : « on ne sait pas », jamais « c'est mort »")
+
+        w2 = neuf()
+        w2._fond = {"b1": {"nom": "Bash", "cible": "x", "depuis": time.time()}}
+        w2._sid_vivant = lambda: (_ for _ in ()).throw(RuntimeError("pas de session"))
+        w2._fond_publier()
+        dire(w2._tableau.dernier("fond")["taches"][0]["vu"] is None,
+             "une session dont on ne sait rien publie quand même sa fiche, sans preuve")
+
+
 def ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript():
     print("\n=== ce qu'un agent de workflow fait, lu a la fin de son transcript ===")
     import tempfile
@@ -407,6 +586,23 @@ def le_workflow_montre_ses_agents_puis_s_eteint():
             # perte — alors que c'est l'inverse qui vient de se produire.
             dire(agents[0]["fait"] == "Read · camera.ts",
                  f"et celui qui a fini garde ce qu'il a fait en dernier : {agents[0]['fait']!r}")
+
+            # Le second agent se fait couper net — mur de quota, processus tué : son
+            # transcript cesse d'avancer et le journal du workflow n'en dira JAMAIS rien.
+            mort = Path(d) / "agent-a2.jsonl"
+            mort.write_text("{}\n", encoding="utf-8")
+            os.utime(mort, (0, time.time() - W_FOND_AGENT_MUET - 60))
+            await asyncio.sleep(0.2)
+            agents = w._tableau.dernier("fond")["taches"][0]["agents"]
+            dire(agents[1]["etat"] == "muet",
+                 f"son silence suffit à le sortir des actifs : {agents[1]['etat']!r}")
+            # Réversible, et c'est la raison d'être du mot « muet » plutôt que « fini » :
+            # dire fini d'un silence, ce serait annoncer un résultat qui n'existe pas.
+            mort.write_text("{}\n{}\n", encoding="utf-8")
+            await asyncio.sleep(0.2)
+            agents = w._tableau.dernier("fond")["taches"][0]["agents"]
+            dire(agents[1]["etat"] == "en cours",
+                 "et un agent qui se remet à écrire redevient actif au passage suivant")
 
             # Tour 2 : la notification de fin arrive, un tour plus tard.
             w.client = FauxClient([
@@ -573,13 +769,156 @@ def le_tableau_de_bord_voit_le_workflow_sans_ouvrir_la_page():
             await w._drainer_boucle()
 
             d2 = await sonder()
-            dire(d2["fond"]["taches"] == 0 and d2["fond"]["depuis"] == 0.0,
+            # `None`, et pas un objet rempli de zéros. Un lecteur extérieur teste la
+            # PRÉSENCE du champ — c'est la façon naturelle de lire ce fichier — et un objet
+            # vide lui répond « il y a quelque chose » avant de se démentir deux lignes plus
+            # bas. Le piège a été rencontré pour de vrai : insnap publiait cet objet-là.
+            dire(d2["fond"] is None,
                  "la notification reçue, la conversation redevient disponible — et la "
                  "sonde le dit tout de suite, sans attendre que quelqu'un ouvre la page")
         finally:
             await tab.arreter()
 
     asyncio.run(parcours())
+
+
+
+# --- 5. une tâche de fond a une fin, quelle que soit la façon dont elle se termine --------
+#
+# Mesuré le 7 décembre 2026 à 17 h : un téléphone affichait « 1 en arrière-plan » depuis
+# SEPT HEURES sur une conversation au repos. Côté serveur, rien ne tournait. L'entrée ne se
+# referme que sur la notification de fin — et quand le processus qui portait la tâche a été
+# remplacé, cette notification n'arrivera jamais. « Jamais » était donc une durée possible.
+
+def une_tache_trop_vieille_se_ferme_toute_seule():
+    import time as _t
+    print("\n=== ce qui dure plus longtemps qu'un quota n'est plus croyable ===")
+    w = neuf()
+    w._fond_ouvrir("vieille", "Workflow", "revue en six angles")
+    w._fond_ouvrir("fraiche", "Bash", "npm test")
+    w._fond["vieille"]["depuis"] = _t.time() - W_FOND_AGE_MAX - 60
+
+    dire(w._fond_perime() == ["vieille"],
+         "seule la tâche qui a passé l'âge est repérée, pas celle de tout à l'heure")
+    dire(w._fond_balayer() is True, "le balayage dit qu'il a fermé quelque chose")
+    dire(taches(w) == ["fraiche"],
+         "la vieille disparaît de l'affichage, celle qui tourne vraiment reste")
+    dire(w._fond_balayer() is False,
+         "repasser ne referme rien : sinon la page recevrait un état par minute pour rien")
+    dit = " ".join(str(d.get("texte", "")) for g, d in w._tableau.publies if g == "log")
+    dire("arrière-plan" in dit and "ferme" in dit,
+         f"et ça se DIT, au lieu de disparaître sans explication — « {dit[:70]}… »")
+
+
+def une_fiche_sans_date_n_est_pas_une_fiche_vieille():
+    """Mesure du 7 decembre 2026 : la premiere version lisait `t.get("depuis") or 0.0`, donc
+    une fiche sans date naissait en 1970 et se faisait fermer au premier balayage — y compris
+    pendant qu'elle tournait. Le balayage ferme ce qu'on SAIT mort, pas ce qu'on ignore."""
+    print("\n=== une tâche dont on ignore l'âge n'est pas une tâche morte ===")
+    w = neuf()
+    w._fond["sans_date"] = {"nom": "Bash", "cible": "npm test"}
+
+    dire(w._fond_perime() == [],
+         "une tâche dont la date manque n'est pas déclarée périmée : on ne sait pas, "
+         "et ne pas savoir n'autorise pas à fermer")
+    dire(w._fond_balayer() is False,
+         "donc le balayage la laisse tranquille — elle tourne peut-être très bien")
+    dire("sans_date" in w._fond,
+         "et elle reste affichée : la faire disparaître serait mentir dans l'autre sens")
+
+
+def un_menage_ne_tombe_jamais_sur_un_worker_a_peine_construit():
+    """Le balayage part d'un timer et des chemins de panne. S'il lève, il aggrave
+    exactement ce qu'il venait réparer."""
+    print("\n=== le ménage ne lève pas, même sur un Worker sans page ===")
+    import worker as W
+    w = W.Worker.__new__(W.Worker)
+    w._fond = {"t1": {"nom": "Bash", "cible": "tests.py", "depuis": 1.0}}
+    w._suivis, w._agents = {}, {}
+    try:
+        w._fond_balayer()
+        dire(True, "fermer une tâche périmée sans tableau branché ne lève pas")
+    except Exception as exc:
+        dire(False, f"le balayage a levé : {exc!r}")
+
+
+def une_liaison_reconstruite_emporte_ses_taches_de_fond():
+    """Le cœur du défaut : quatre commandes remplacent le processus, et laissaient tout
+    allumé derrière elles."""
+    print("\n=== changer de conversation, d'effort ou débloquer tue ce qui tournait ===")
+    w = neuf()
+    w._fond_ouvrir("t1", "Workflow", "revue en six angles")
+    w._agents["a1"] = {"id": "a1", "nom": "review:bugs", "etat": "en cours"}
+    w._fond_du_tour.add("t1")
+    w._attente_fond["toolu_x"] = ("Bash", "npm test")
+
+    dire(w._fond_tout_fermer("on a changé de conversation") is True,
+         "la fermeture en masse dit qu'elle a agi")
+    dire(taches(w) == [], "plus aucune tâche : le processus qui les portait n'existe plus")
+    dire(w._agents == {} and w._fond_du_tour == set() and w._attente_fond == {},
+         "ni agent délégué, ni attente, ni tâche du tour : tout part ensemble")
+    agents = w._tableau.dernier("agents")
+    dire(agents is not None and agents.get("liste") == [],
+         "et l'état « agents » est republié VIDE — sans ça la page garde sa liste")
+    dit = " ".join(str(d.get("texte", "")) for g, d in w._tableau.publies if g == "log")
+    dire("changé de conversation" in dit,
+         "la raison est dite : « ça tournait, et puis plus » est pire que pas d'affichage")
+    dire(w._fond_tout_fermer("rien à fermer") is False,
+         "et sur une session au repos, ça ne publie rien du tout")
+
+
+def les_quatre_portes_ferment_vraiment():
+    """La règle ne vaut que si elle est branchée. Quatre chemins reconstruisent le client,
+    et c'est en les oubliant un par un qu'on fabrique le bug d'origine."""
+    import inspect
+    print("\n=== les chemins qui remplacent le processus appellent tous la fermeture ===")
+    import worker as W
+    for nom in ("debloquer", "changer_effort", "changer_conversation",
+                "nouvelle_conversation", "_clore_sur_panne"):
+        source = inspect.getsource(getattr(W.Worker, nom))
+        dire("_fond_tout_fermer" in source,
+             f"« {nom} » ferme ce qui tournait avant de rendre la main")
+
+
+def un_agent_neuf_publie_un_fond_VIDE():
+    """L'autre moitié du défaut, et elle est invisible : un agent neuf n'a rien à dire du
+    fond, donc il ne publiait AUCUN état « fond ». Rien n'est rejoué à la reconnexion, donc
+    un téléphone ouvert depuis la veille gardait les tâches de l'agent précédent."""
+    import inspect
+    print("\n=== au démarrage, l'agent dit « rien ne tourne » au lieu de se taire ===")
+    import worker as W
+    source = inspect.getsource(W.Worker.start)
+    dire("_fond_publier()" in source and "_agents_publier()" in source,
+         "start() publie les deux états à vide : un état jamais publié n'est jamais rejoué")
+    dire("_balayer_le_fond" in source,
+         "et il lance le balayeur — seul chemin qui repasse par là quand on est au repos")
+    dire("_balayeur" in inspect.getsource(W.Worker.stop),
+         "qui s'arrête avec la session, sinon il survit à ce qu'il surveille")
+    dire(0 < W.PAS_DE_BALAYAGE <= 300 and 3600 <= W_FOND_AGE_MAX <= 24 * 3600,
+         f"la cadence et l'âge restent raisonnables ({W.PAS_DE_BALAYAGE:.0f} s, "
+         f"{W_FOND_AGE_MAX / 3600:.0f} h)")
+
+
+def le_pouls_porte_les_deux_comptes():
+    """Ce qui regarde une session du dehors n'a que /etat.json : un champ qu'on n'y publie
+    pas devient un champ que quelqu'un d'autre reconstruit mal."""
+    print("\n=== le pouls dit combien de tâches tournent, pas seulement « occupée » ===")
+    import tableau as T
+    tab = T.Tableau.__new__(T.Tableau)
+    tab.etat = {"fond": json.dumps({"taches": [{"id": "t1"}, {"id": "t2"}]}),
+                "agents": json.dumps({"liste": [{"id": "a1"}]})}
+    tab._t0, tab._n = 0.0, 0
+    tab.clients = []
+    tab._on_commande = None
+    tab._commandes_en_attente = {}
+    d = tab._pouls()
+    dire(d.get("fond") == 2, "deux tâches de fond, comptées dans le pouls")
+    dire(d.get("delegues") == 1, "et un agent délégué")
+
+    tab.etat = {}
+    vide = tab._pouls()
+    dire(vide.get("fond") == 0 and vide.get("delegues") == 0,
+         "rien de publié veut dire zéro — c'est ce zéro qui recale la page")
 
 
 def main():
@@ -594,12 +933,23 @@ def main():
     un_outil_ordinaire_traverse_sans_rien_allumer()
     un_agent_delegue_s_allume_sans_le_drapeau()
     les_agents_d_un_workflow_se_lisent_dans_son_journal()
+    une_etape_rejouee_ne_fait_pas_trois_agents()
+    un_agent_tue_par_le_quota_cesse_d_etre_compte_actif()
+    une_tache_de_fond_qui_n_ecrit_plus_rien_se_ferme()
+    chaque_fiche_porte_sa_preuve_de_vie()
     ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript()
     le_workflow_montre_ses_agents_puis_s_eteint()
     un_tour_relance_par_une_tache_de_fond_rallume_le_travail()
     un_message_qui_traine_apres_un_arret_ne_rallume_rien()
     le_parcours_entier_d_une_relance_automatique()
     le_tableau_de_bord_voit_le_workflow_sans_ouvrir_la_page()
+    une_tache_trop_vieille_se_ferme_toute_seule()
+    une_fiche_sans_date_n_est_pas_une_fiche_vieille()
+    un_menage_ne_tombe_jamais_sur_un_worker_a_peine_construit()
+    une_liaison_reconstruite_emporte_ses_taches_de_fond()
+    les_quatre_portes_ferment_vraiment()
+    un_agent_neuf_publie_un_fond_VIDE()
+    le_pouls_porte_les_deux_comptes()
     print("\nTOUT VERT" if ok else "\nDES ECHECS")
     sys.exit(0 if ok else 1)
 
