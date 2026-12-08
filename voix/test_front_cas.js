@@ -3675,6 +3675,62 @@ dire(tachesFond.length === 0,
      'au retour sur la page, la liste repart de ce que le serveur dit, pas de ce qu on avait');
 tachesFond = []; agentsEnCours = []; fondOuvert = false; majActivite();
 
+// ---- et le cas qui restait : le serveur en a ferme DEUX sur trois ------------------------
+// Le compte seul ne tranche que le tout-ou-rien. Entre « trois » et « zero », la page gardait
+// ses trois lignes tant que l'evenement `fond` n'arrivait pas — et il n'arrive pas toujours :
+// page en arriere-plan, liaison qui hoquete, trame tombee. On lisait alors le nom de deux
+// taches finies depuis des heures, ce qui est exactement le mensonge qu'on vient d'eteindre
+// un cran plus haut. Le pouls porte donc les CLES ouvertes, pas seulement leur nombre.
+titre('le fond se referme tache par tache, sur les cles que le serveur publie');
+const t0Fond = Date.now() / 1000;
+tachesFond = []; agentsEnCours = []; agentsDeplies.clear(); fondOuvert = false;
+emettre({ genre: 'fond', taches: [
+  { id: 'a1', nom: 'Workflow', cible: 'revue en six angles', depuis: t0Fond - 3600, agents: [] },
+  { id: 'a2', nom: 'Bash', cible: 'npm test', depuis: t0Fond - 1800, agents: [] },
+  { id: 'a3', nom: 'Agent', cible: 'explorer', depuis: t0Fond - 60, agents: [] } ] });
+dire(tachesFond.length === 3, 'trois taches affichees — c est l etat d ou part le defaut');
+
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 1,
+                                          fond_cles: ['a2'] }) });
+dire(tachesFond.length === 1 && tachesFond[0].id === 'a2',
+     'les deux que le serveur ne tient plus disparaissent, celle qui tourne reste');
+
+// Un agent d AVANT cette version envoie le compte sans les cles. Le compte dit « une » et la
+// page en a une : rien a faire. Surtout pas deviner laquelle.
+tachesFond = [{ id: 'b1', nom: 'Bash', cible: 'un', depuis: t0Fond },
+              { id: 'b2', nom: 'Bash', cible: 'deux', depuis: t0Fond }];
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 1 }) });
+dire(tachesFond.length === 2,
+     'sans les cles, un compte plus bas ne ferme rien : on ne sait pas laquelle');
+
+// Une fiche sans identifiant ne peut pas se retrouver dans la liste du serveur. La fermer
+// serait fermer sur une ignorance — meme regle qu une fiche sans date cote agent.
+tachesFond = [{ nom: 'Bash', cible: 'sans id', depuis: t0Fond },
+              { id: 'c2', nom: 'Bash', cible: 'avec id', depuis: t0Fond }];
+socket.onmessage({ data: JSON.stringify({ genre: '_pouls', pret: true, fond: 1,
+                                          fond_cles: ['c2'] }) });
+dire(tachesFond.length === 2,
+     'une fiche sans identifiant reste : on ne ferme jamais sur une ignorance');
+
+// Et le parcours entier, celui qu on vit : trois taches, le telephone passe en arriere-plan,
+// le serveur ferme tout sauf une sans que l evenement arrive, on revient — la pastille doit
+// dire « 1 », et le panneau nommer la bonne.
+tachesFond = []; agentsEnCours = []; fondOuvert = false; majActivite();
+emettre({ genre: 'fond', taches: [
+  { id: 'd1', nom: 'Workflow', cible: 'revue', depuis: t0Fond - 7200, agents: [] },
+  { id: 'd2', nom: 'Bash', cible: 'npm test', depuis: t0Fond - 7200, agents: [] },
+  { id: 'd3', nom: 'Agent', cible: 'chiffrer la reprise', depuis: t0Fond - 30, agents: [] } ] });
+// L'evenement `fond` ouvre le panneau de lui-meme quand la liste passe de vide a pleine :
+// pas de bascule a la main ici, elle le REFERMERAIT.
+socket.onmessage({ data: JSON.stringify({ genre: '_bonjour', rejoue: 0, fond: 1,
+                                          fond_cles: ['d3'] }) });
+dire(/1 en arrière-plan/.test(zoneActivite.innerHTML),
+     'la pastille annonce une seule tache, pas les trois d avant la coupure');
+dire(/chiffrer la reprise/.test(document.getElementById('fond-detail').innerHTML) &&
+     !/npm test/.test(document.getElementById('fond-detail').innerHTML),
+     'le panneau nomme celle qui tourne encore, et plus celles qui sont finies');
+tachesFond = []; agentsEnCours = []; fondOuvert = false; majActivite();
+
 // ---- les delegues : qui travaille, et sur quoi -----------------------------------------
 // Le SDK remonte les appels d outils d un sous-agent avec `parent_tool_use_id`, et la page
 // n en faisait rien : une ligne « Agent · explorer les tests » puis le silence, pendant que

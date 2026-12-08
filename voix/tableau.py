@@ -93,6 +93,13 @@ FOND_DETAIL_MAX = 6
 # aussi le resume d'un workflow — et un paragraphe n'a rien a faire dans une sonde.
 FOND_TEXTE_MAX = 160
 
+# Combien de CLES de taches de fond le pouls peut porter. Le pouls part toutes les 25 s : une
+# poignee d'identifiants courts ne se voit pas, une liste sans fin si. Au-dela, on n'envoie
+# PAS une liste tronquee — la page s'en sert pour fermer ce qui n'y est plus, et une liste
+# amputee fermerait des taches bien vivantes. On omet le champ, et la page retombe sur le
+# compte seul : moins precis, jamais faux.
+FOND_CLES_MAX = 40
+
 
 def resume_du_fond(etat: dict) -> dict | None:
     """Ce qui tourne encore en arriere-plan, en quelques centaines d'octets — None si rien.
@@ -165,6 +172,24 @@ def resume_du_fond(etat: dict) -> dict | None:
             for a in delegues[:FOND_DETAIL_MAX]
         ],
     }
+
+
+def _cles_du_fond(etat: dict) -> dict:
+    """Les identifiants des taches de fond ouvertes, ou rien du tout.
+
+    Rien du tout plutot qu'une liste approximative : la page FERME ce qui n'est pas dedans.
+    Une fiche sans identifiant ne peut pas se retrouver dans la liste, donc une liste qui en
+    contiendrait une fermerait une tache bien vivante — meme regle que `_fond_perime` devant
+    une fiche sans date : on ne ferme jamais sur une ignorance.
+    """
+    taches = (etat.get("fond") or {}).get("taches") or []
+    cles = [str(t.get("id") or "") if isinstance(t, dict) else "" for t in taches]
+    # Une fiche illisible compte comme une fiche sans identifiant, et pour la meme raison :
+    # la SAUTER laisserait une liste plus courte que le compte publie a cote, donc la page
+    # fermerait une tache qu'on a juste mal lue. Tout ou rien.
+    if len(cles) > FOND_CLES_MAX or any(not c for c in cles):
+        return {}
+    return {"fond_cles": cles}
 
 
 async def _decoder_pcm(chemin: pathlib.Path) -> bytes | None:
@@ -1101,6 +1126,14 @@ class Tableau:
             # se recale dessus au lieu de ne croire que les evenements. L'etat est juste,
             # c'est l'affichage qui derivait.
             "fond": len((etat.get("fond") or {}).get("taches") or []),
+            # Et leurs IDENTIFIANTS, pas seulement leur nombre. Le compte seul ne sait fermer
+            # que le cas tout-ou-rien : serveur a zero, page vide sa liste. Il ne dit rien du
+            # cas qui reste — le serveur en a ferme DEUX sur trois et l'evenement s'est perdu
+            # (page en arriere-plan, liaison qui hoquete, trame tombee). La page gardait alors
+            # ses trois lignes pour toujours, en nommant deux taches finies depuis des heures.
+            # Avec les cles, elle ferme exactement celles qui ne sont plus la, a n'importe
+            # quel compte. Toujours vers le bas : on ne fabrique rien qu'on ne sache nommer.
+            **_cles_du_fond(etat),
             "delegues": len((etat.get("agents") or {}).get("liste") or []),
             "pret": self._on_commande is not None,
             "en_attente": len(self._commandes_en_attente),
@@ -9034,6 +9067,21 @@ function recalerFond(d) {
   if (!d || typeof d.fond !== "number") return;
   let change = false;
   if (!d.fond && tachesFond.length) { tachesFond = []; fondOuvert = false; change = true; }
+  // Le compte seul ne tranche que le tout-ou-rien. Le cas qui restait : le serveur en a
+  // ferme deux sur trois et l'evenement `fond` s'est perdu — page en arriere-plan, liaison
+  // qui hoquete. La page gardait ses trois lignes, dont deux nommant un travail fini depuis
+  // des heures. Les cles disent LESQUELLES sont encore ouvertes : on garde celles-la.
+  // Une fiche sans identifiant reste : fermer sur une ignorance est le seul defaut pire
+  // que la derive qu'on corrige ici.
+  else if (Array.isArray(d.fond_cles) && tachesFond.length) {
+    const ouvertes = new Set(d.fond_cles.map(String));
+    const restantes = tachesFond.filter(t => !t.id || ouvertes.has(String(t.id)));
+    if (restantes.length !== tachesFond.length) {
+      tachesFond = restantes;
+      if (!tachesFond.length) fondOuvert = false;
+      change = true;
+    }
+  }
   if (!d.delegues && agentsEnCours.length) {
     agentsEnCours = []; agentsDeplies.clear(); change = true;
   }

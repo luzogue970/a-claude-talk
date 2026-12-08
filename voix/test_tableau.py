@@ -774,6 +774,68 @@ def le_resume_du_fond_tient_dans_une_sonde():
          "une charge malformee ne fait pas tomber la sonde : elle ne compte rien")
 
 
+def les_cles_du_fond_ne_mentent_jamais_par_omission():
+    """TU — le pouls nomme les taches ouvertes, ou ne dit rien. Jamais une liste amputee.
+
+    La page FERME ce qui n'est pas dans cette liste. Une liste tronquee fermerait donc des
+    taches bien vivantes — et une fiche sans identifiant ne peut pas s'y retrouver, donc la
+    laisser passer reviendrait a la fermer. Dans les deux cas on omet le champ : la page
+    retombe sur le compte seul, moins precis, jamais faux. Meme regle que `_fond_perime`
+    devant une fiche sans date : on ne ferme jamais sur une ignorance.
+    """
+    print("\n=== les cles du fond : completes, ou absentes ===")
+    from tableau import FOND_CLES_MAX, _cles_du_fond
+
+    dire(_cles_du_fond({}) == {"fond_cles": []},
+         "rien ne tourne : une liste vide, qui est une information — pas une absence")
+    dire(_cles_du_fond({"fond": {"taches": [{"id": "a"}, {"id": "b"}]}})
+         == {"fond_cles": ["a", "b"]},
+         "deux taches ouvertes : leurs deux identifiants, dans l'ordre publie")
+    dire(_cles_du_fond({"fond": {"taches": [{"id": "a"}, {"nom": "Bash"}]}}) == {},
+         "une fiche sans identifiant fait taire tout le champ : on ne la fermerait "
+         "pas, on fermerait les autres a sa place")
+    trop = {"fond": {"taches": [{"id": f"t{i}"} for i in range(FOND_CLES_MAX + 1)]}}
+    dire(_cles_du_fond(trop) == {},
+         "au-dela du plafond, pas de liste tronquee : elle fermerait ce qu'elle a coupe")
+    juste = {"fond": {"taches": [{"id": f"t{i}"} for i in range(FOND_CLES_MAX)]}}
+    dire(len(_cles_du_fond(juste).get("fond_cles") or []) == FOND_CLES_MAX,
+         "pile au plafond, elle part entiere")
+    dire(_cles_du_fond({"fond": {"taches": ["pas un dict", None, {"id": "ok"}]}}) == {},
+         "une fiche illisible compte comme une fiche sans identifiant")
+
+
+async def le_pouls_porte_les_cles_du_fond():
+    """TI — du vrai etat publie jusqu'a la trame que la page recoit.
+
+    Le TU tient la decision ; celui-ci tient le branchement, et c'est lui qui attrape le
+    renommage silencieux : `fond_cles` ecrit d'un seul cote ne leve rien, la page retombe
+    simplement sur le compte et la derive revient sans qu'une ligne ne le dise.
+    """
+    print("\n=== le pouls nomme ce qui tourne encore ===")
+    from tableau import Tableau
+
+    t = Tableau(port=7899, ouvrir=False)
+    await t.demarrer()
+    try:
+        dire(t._pouls().get("fond_cles") == [],
+         "au repos, le pouls dit explicitement qu'il ne reste rien")
+        t.publier("fond", taches=[{"id": "wf1", "nom": "Workflow", "cible": "revue",
+                                   "depuis": time.time(), "agents": []},
+                                  {"id": "sh2", "nom": "Bash", "cible": "npm test",
+                                   "depuis": time.time(), "agents": []}])
+        pouls = t._pouls()
+        dire(pouls["fond"] == 2 and pouls["fond_cles"] == ["wf1", "sh2"],
+             "le compte et les cles voyagent ensemble, et disent la meme chose")
+        t.publier("fond", taches=[{"id": "sh2", "nom": "Bash", "cible": "npm test",
+                                   "depuis": time.time(), "agents": []}])
+        pouls = t._pouls()
+        dire(pouls["fond"] == 1 and pouls["fond_cles"] == ["sh2"],
+             "une tache fermee disparait des cles : c'est ce qui permet a la page de "
+             "refermer LA bonne ligne, et pas seulement de tout vider a zero")
+    finally:
+        await t.arreter()
+
+
 async def le_fond_se_lit_sans_page():
     """TI — le meme resume, mais via le vrai serveur et de vrais evenements publies.
 
@@ -1385,6 +1447,8 @@ async def principal():
     await l_etat_survit_a_l_eviction()
     await l_etat_se_lit_sans_page()
     le_resume_du_fond_tient_dans_une_sonde()
+    les_cles_du_fond_ne_mentent_jamais_par_omission()
+    await le_pouls_porte_les_cles_du_fond()
     await le_fond_se_lit_sans_page()
     await une_image_arrive_par_son_chemin()
     un_moteur_sans_direct_est_annonce()
