@@ -92,6 +92,26 @@ def la_tache_s_ouvre_sur_son_PROPRE_identifiant():
     w._fond_resultat("toolu_x", "Launched agent (agentId: ag_42)")
     dire(taches(w) == ["ag_42"], "un sous-agent annonce son id autrement, et ça marche aussi")
 
+    # Relevé le 9 décembre 2026 sur tous les transcripts de la machine : « background with
+    # ID: » 760 fois, la forme parenthésée 54. C'est la forme COURANTE du CLI, et elle
+    # n'était pas lue — donc toute commande de fond s'ouvrait sous l'identifiant de l'outil
+    # pendant que la notification de fin portait celui de la tâche. La pastille ne pouvait
+    # pas s'éteindre.
+    w = neuf()
+    w._attente_fond["toolu_y"] = ("Bash", "./tests.py")
+    w._fond_resultat("toolu_y", "Command running in background with ID: ba931657q. Output "
+                                "is being written to: /tmp/x/tasks/ba931657q.output.")
+    dire(taches(w) == ["ba931657q"],
+         f"la forme courante du CLI est lue elle aussi : {taches(w)}")
+
+    w = neuf()
+    w._attente_fond["toolu_z"] = ("Bash", "systemd-run …")
+    w._fond_resultat("toolu_z", "Running as unit: maj.service; invocation ID: 7f3c9a2b")
+    dire(taches(w) == ["toolu_z"],
+         f"mais un « ID: » qui traîne dans la SORTIE d'une commande n'est pas "
+         f"l'identifiant d'une tâche : on ne l'adopte pas, sinon la fiche s'ouvre sous "
+         f"une clé que personne n'éteindra : {taches(w)}")
+
 
 def sans_identifiant_lisible_on_retombe_sur_celui_de_l_outil():
     print("\n=== quand le retour ne contient aucun identifiant ===")
@@ -476,6 +496,187 @@ def chaque_fiche_porte_sa_preuve_de_vie():
         dire(w2._tableau.dernier("fond")["taches"][0]["vu"] is None,
              "une session dont on ne sait rien publie quand même sa fiche, sans preuve")
 
+
+def une_fin_ecrite_dans_le_fichier_de_sortie_se_lit():
+    """TU — la marque de fin, et tout ce qui n'en est pas une.
+
+    Mesure du 9 décembre 2026, sur la conversation insnap : deux commandes de fond finies
+    depuis des heures, `[exited with code 0]` écrit noir sur blanc à la fin de leur fichier
+    de sortie, et la pastille toujours allumée. La notification de fin, elle, n'arrive plus
+    sous la forme que `_fond_notifie` sait lire.
+
+    Cette marque est une preuve de FIN, et seulement ça. Son absence ne prouve rien : la
+    sortie d'un workflow finit sur du JSON et n'en porte jamais. Lue comme une preuve de
+    vie, elle fermerait des tâches qui tournent — le défaut inverse, et le plus cher.
+    """
+    print("\n=== la fin d'une tâche s'écrit à la fin de son fichier de sortie ===")
+    import tempfile
+    from worker import FOND_QUEUE_FIN, fichier_de_sortie, tache_terminee
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+
+        def pose(nom, octets):
+            f = base / nom
+            f.write_bytes(octets)
+            return f
+
+        dire(tache_terminee(pose("fini.output", b"... 3212 vertes.\n\n[exited with code 0]\n")),
+             "une commande qui s'est terminée le dit : « [exited with code 0] »")
+        dire(tache_terminee(pose("rate.output", b"boum\n[exited with code 1]")),
+             "un code de retour non nul est une fin tout autant — sans saut de ligne final")
+        dire(tache_terminee(pose("tue.output", b"\n[killed]\n")),
+             "une tâche tuée par le mur du quota le dit aussi, et c'est le cas qui nous "
+             "intéresse : elle n'enverra jamais de notification")
+        dire(not tache_terminee(pose("wf.output", b'{"ok": true, "totalTokens": 4210}')),
+             "la sortie d'un workflow finit sur du JSON : pas de marque, donc on ne "
+             "conclut RIEN — surtout pas qu'elle est finie")
+        dire(not tache_terminee(pose("cours.output", b"[exited with code 0] disait le doc\nsuite...")),
+             "la marque au MILIEU du texte ne ferme rien : seule la toute fin compte")
+        dire(not tache_terminee(base / "jamais-ecrit.output") and not tache_terminee(None),
+             "un fichier absent, ou pas de fichier du tout, c'est « on ne sait pas »")
+        gros = pose("gros.output", b"x" * (FOND_QUEUE_FIN * 3) + b"\n[exited with code 0]\n")
+        dire(tache_terminee(gros),
+             "et on ne relit que la queue : une suite bavarde écrit des mégaoctets, ce "
+             "balayage repasse toutes les minutes")
+
+        dire(fichier_de_sortie("sid", "abc", dossier=base, chemin=str(base / "dit.output"))
+             == base / "dit.output",
+             "le chemin annoncé par l'outil gagne : c'est lui que Claude Code a écrit")
+        attendu = (Path(os.environ.get("TMPDIR") or "/tmp") / f"claude-{os.getuid()}"
+                   / base.parent.name / base.name / "tasks" / "abc.output")
+        dire(fichier_de_sortie("sid", "abc", dossier=base) == attendu,
+             "sans chemin annoncé, on le déduit — une fiche d'avant cette version en a besoin")
+        dire(fichier_de_sortie("sid", "abc", dossier=None) is None
+             and fichier_de_sortie("sid", "", dossier=base) is None,
+             "et sans dossier de session, on ne devine pas : None, pas un chemin au hasard")
+
+
+def une_commande_de_fond_se_date_par_son_fichier_de_sortie():
+    """TI — le trou que la mesure du 9 décembre 2026 a révélé.
+
+    `preuve_de_vie` connaissait trois pistes : `tool-results/<id>.txt`, le transcript d'un
+    sous-agent, le journal d'un workflow. Une commande lancée en arrière-plan n'écrit
+    AUCUNE des trois — vérifié sur insnap : ni `tool-results/btg9wh80c.txt`, ni
+    `subagents/agent-btg9wh80c.jsonl`. Elle rendait donc None pour toutes, « on ne sait
+    pas », et `_fond_muettes` refusait de fermer. Seul le balayage des six heures restait.
+
+    Sa sortie est pourtant sur le disque, horodatée, et elle porte son code de retour.
+    """
+    print("\n=== une commande de fond se date par sa sortie, et sa fin s'y lit ===")
+    import tempfile
+    from worker import FOND_AGENT_MUET, preuve_de_vie
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d) / "projet" / "sid"
+        (base / "tool-results").mkdir(parents=True)
+        (base / "subagents" / "workflows" / "wf9").mkdir(parents=True)
+        tasks = Path(d) / "tmp" / f"claude-{os.getuid()}" / "projet" / "sid" / "tasks"
+        tasks.mkdir(parents=True)
+        (tasks / "bfinie.output").write_text("3212 vertes.\n\n[exited with code 0]\n")
+        (tasks / "bcourt.output").write_text("ça avance...\n")
+        wf = base / "subagents" / "workflows" / "wf9" / "journal.jsonl"
+        wf.write_text("{}\n", encoding="utf-8")
+
+        vrai_tmp = os.environ.get("TMPDIR")
+        os.environ["TMPDIR"] = str(Path(d) / "tmp")
+        try:
+            vu = preuve_de_vie(None, "bfinie", base)
+            dire(vu is not None and time.time() - vu < 60,
+                 "la sortie d'une commande de fond la date — avant, c'était None, "
+                 "donc rien ne pouvait plus jamais la fermer")
+            dire(preuve_de_vie(None, "bjamais-lancee", base) is None,
+                 "et sans fichier nulle part, c'est toujours None : on ne ferme jamais "
+                 "une fiche sur une ignorance")
+
+            w = neuf()
+            maintenant = time.time()
+            w._fond = {
+                "bfinie": {"nom": "Bash", "cible": "attendre la suite", "depuis": maintenant,
+                           "sortie": str(tasks / "bfinie.output")},
+                "bcourt": {"nom": "Bash", "cible": "suivre le journal", "depuis": maintenant,
+                           "sortie": str(tasks / "bcourt.output")},
+                "wf9": {"nom": "Workflow", "cible": "auditer", "depuis": maintenant},
+            }
+            w._sid_vivant = lambda: "sid"
+            import worker as W
+            vrai = W.dossier_de_fond
+            W.dossier_de_fond = lambda sid: base
+            try:
+                w._fond_balayer()
+            finally:
+                W.dossier_de_fond = vrai
+        finally:
+            if vrai_tmp is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = vrai_tmp
+
+        dire(sorted(w._fond) == ["bcourt", "wf9"],
+             f"celle dont la sortie porte son code de retour se ferme TOUT DE SUITE — "
+             f"pas au bout de trente minutes de silence, pas au bout de six heures : "
+             f"{sorted(w._fond)}")
+        dit = [d["texte"] for g, d in w._tableau.publies
+               if g == "log" and d.get("source") == "fond"]
+        dire(any("sans que leur notification de fin" in t for t in dit),
+             "et la conversation le dit, au lieu d'éteindre une pastille en silence")
+        dire("wf9" in w._fond,
+             "un workflow, lui, ne porte jamais cette marque : sa fiche reste ouverte, et c'est le silence qui la fermera")
+
+
+def une_tache_finie_sans_notification_s_eteint_quand_meme():
+    """TF — le parcours mesuré sur insnap le 9 décembre 2026.
+
+    Deux commandes lancées en arrière-plan, finies depuis des heures, et la carte qui
+    annonçait « 2 tâches en arrière-plan » sur une conversation au repos. Depuis la
+    2.1.322, la notification de fin arrive sous une forme que `_fond_notifie` ne voit pas
+    passer : elle n'est plus un bloc de texte du tour utilisateur.
+
+    Ce test ne lui en envoie donc AUCUNE. C'est tout le propos : la fiche doit s'éteindre
+    sur ce que la tâche a écrit elle-même, sans dépendre de ce qui manque.
+    """
+    print("\n=== fonctionnel : finie, aucune notification, et la pastille s'éteint ===")
+    import tempfile
+    w = neuf()
+
+    with tempfile.TemporaryDirectory() as d:
+        sortie = Path(d) / "btg9wh80c.output"
+        sortie.write_text("La suite tourne...\n", encoding="utf-8")
+
+        drainer(w, [
+            AssistantMessage(content=[ToolUseBlock(
+                id="toolu_1", name="Bash",
+                input={"command": "./tests.py", "run_in_background": True,
+                       "description": "Attendre la fin de la suite"})], model="opus"),
+            UserMessage(content=[ToolResultBlock(
+                tool_use_id="toolu_1",
+                content=f"Command running in background with ID: btg9wh80c. Output is "
+                        f"being written to: {sortie}. You will be notified when it "
+                        f"completes.")]),
+            AssistantMessage(content=[TextBlock(text="Je lance la suite.")], model="opus"),
+            fin(),
+        ])
+        dire(taches(w) == ["btg9wh80c"],
+             "la tâche s'ouvre, et le chemin de sa sortie est retenu avec elle")
+        dire(w._fond["btg9wh80c"]["sortie"] == str(sortie),
+             f"le point final de la phrase n'est pas dans le nom du fichier : "
+             f"{w._fond['btg9wh80c']['sortie']!r}")
+
+        # La suite se termine. Personne ne nous prévient.
+        sortie.write_text("La suite tourne...\n3212 vertes.\n\n[exited with code 0]\n",
+                          encoding="utf-8")
+
+        drainer(w, [
+            AssistantMessage(content=[TextBlock(text="Autre chose ?")], model="opus"),
+            fin(2),
+        ])
+
+    dire(taches(w) == [],
+         f"au tour suivant la pastille s'éteint, sans qu'aucune notification ne soit "
+         f"arrivée : {taches(w)}")
+    dire(w._tableau.dernier("fond")["taches"] == [],
+         "la page ne montre plus rien en arrière-plan sur une conversation au repos — "
+         "c'est exactement ce qu'on voyait et qui était faux")
 
 def ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript():
     print("\n=== ce qu'un agent de workflow fait, lu a la fin de son transcript ===")
@@ -937,6 +1138,9 @@ def main():
     un_agent_tue_par_le_quota_cesse_d_etre_compte_actif()
     une_tache_de_fond_qui_n_ecrit_plus_rien_se_ferme()
     chaque_fiche_porte_sa_preuve_de_vie()
+    une_fin_ecrite_dans_le_fichier_de_sortie_se_lit()
+    une_commande_de_fond_se_date_par_son_fichier_de_sortie()
+    une_tache_finie_sans_notification_s_eteint_quand_meme()
     ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript()
     le_workflow_montre_ses_agents_puis_s_eteint()
     un_tour_relance_par_une_tache_de_fond_rallume_le_travail()

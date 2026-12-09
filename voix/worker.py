@@ -559,9 +559,30 @@ PAS_DE_BALAYAGE = 60.0
 
 # Ce que le retour immediat d'un outil de fond dit de l'identifiant de la tache. C'est CET
 # identifiant que portera la notification de fin, jamais celui de l'outil.
+# Les quatre façons dont Claude Code annonce l'identifiant d'une tache qu'il vient de
+# lancer. La premiere forme n'est PAS une coquetterie d'ecriture : relevé le 9 décembre 2026
+# sur l'ensemble des transcripts de la machine, « background with ID: » apparait 760 fois et
+# la forme parenthesee 54. C'est la forme courante du CLI, et elle n'etait pas lue — toute
+# commande lancee en fond ouvrait donc sa fiche sous l'identifiant de l'OUTIL, pendant que
+# la notification de fin, elle, porte celui de la TACHE. Deux cles differentes : la pastille
+# ne pouvait pas s'eteindre, jamais, sur aucune commande de fond.
+#
+# La forme parenthesee reste : c'est celle d'une commande du premier plan qui depasse son
+# delai et bascule en fond (« was moved to the background (ID: ...) »), mesuree sur insnap.
+#
+# Chaque forme reste ANCREE sur ce qui la precede. Un `ID: ` tout seul attraperait
+# l'« invocation ID » d'un `systemd-run` ou le `UUID:` de `bluetoothctl` passant dans la
+# sortie d'une commande de fond — et la fiche s'ouvrirait sous une cle que personne
+# n'eteindra.
 _MARQUE_FOND = re.compile(r"\(ID: ([A-Za-z0-9_-]+)\)|agentId: ([A-Za-z0-9_-]+)"
-                          r"|Task ID: ([A-Za-z0-9_-]+)")
+                          r"|Task ID: ([A-Za-z0-9_-]+)"
+                          r"|background with ID: ([A-Za-z0-9_-]+)")
 _DOSSIER_FOND = re.compile(r"Transcript dir: (\S+)")
+# Le fichier ou Claude Code deverse la sortie d'une commande lancee en fond. Il est nomme
+# dans le retour immediat de l'outil, et c'est la SEULE trace qu'une telle commande laisse
+# sur le disque : ni `tool-results`, ni `subagents` ne portent son identifiant. Le point qui
+# suit le chemin appartient a la phrase, pas au nom du fichier — d'ou l'ancre sur `.output`.
+_SORTIE_FOND = re.compile(r"Output is being written to: (\S+?\.output)\b")
 # Ce que le CLI dit d'un workflow quand il le lance : la `description` de son `meta`, en
 # clair. L'argument de l'outil, lui, est le SCRIPT — plusieurs milliers de caracteres de
 # JavaScript dont le debut ne dit rien. « Summary: revue en six angles » est la seule phrase
@@ -701,7 +722,73 @@ def dossier_de_fond(sid: str | None) -> Path | None:
     return None
 
 
-def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None) -> float | None:
+# Ce que Claude Code ecrit a la toute fin du fichier de sortie d'une commande de fond, et
+# nulle part ailleurs : le code de retour du processus, ou la marque d'une tache tuee.
+#
+# C'est une preuve de FIN, jamais une preuve de vie. Son ABSENCE ne prouve rien du tout : la
+# sortie d'un workflow n'en porte jamais (elle finit sur du JSON), et un fichier qu'on ne
+# trouve pas veut dire « on ne sait pas ». Lue a l'envers, cette marque fermerait des taches
+# qui tournent tres bien — le defaut inverse, et le plus cher des deux.
+_FIN_DE_TACHE = re.compile(rb"\[(?:exited with code -?\d+|killed)\]\s*\Z")
+# Combien d'octets de la fin on relit pour la chercher. La ligne en fait une trentaine ;
+# 4 Ko couvrent large, la ou relire le fichier entier coute parfois des dizaines de Mo — une
+# suite de tests bavarde en ecrit autant, et ce balayage repasse toutes les minutes.
+FOND_QUEUE_FIN = 4096
+
+
+def dossier_temporaire() -> Path:
+    """Le meme `/tmp` que celui ou Claude Code ecrit : `TMPDIR` d'abord, comme Node."""
+    for nom in ("TMPDIR", "TMP", "TEMP"):
+        if chemin := os.environ.get(nom):
+            return Path(chemin)
+    return Path("/tmp")
+
+
+def fichier_de_sortie(sid: str | None, cle: str, dossier: Path | None = None,
+                      chemin: str = "") -> Path | None:
+    """Ou une commande lancee en arriere-plan deverse sa sortie.
+
+    Le chemin NOMME par le retour de l'outil gagne : c'est Claude Code qui l'ecrit, on ne
+    fait que le relire. Celui qu'on deduit n'est qu'un filet — pour une fiche ouverte avant
+    cette version, ou par un chemin qui n'a pas vu ce retour.
+    """
+    if chemin:
+        return Path(chemin)
+    base = dossier if dossier is not None else dossier_de_fond(sid)
+    if base is None or not cle:
+        return None
+    return (dossier_temporaire() / f"claude-{os.getuid()}" / base.parent.name / base.name
+            / "tasks" / f"{cle}.output")
+
+
+def tache_terminee(fichier: Path | None) -> bool:
+    """Vrai quand le fichier de sortie porte la FIN de la tache, ecrite par Claude Code.
+
+    Mesure le 9 decembre 2026 sur insnap : deux commandes de fond finies depuis une heure
+    — « … 3212 vertes.  [exited with code 0] » — tenaient encore la pastille allumee sur une
+    conversation au repos. Leur notification de fin etait pourtant bien partie : depuis le
+    CLI 2.1.322 elle arrive dans la file des commandes de la session, ou le SDK ne nous la
+    montre pas. On ne peut donc plus dependre d'elle seule, et le fichier, lui, dit la fin
+    noir sur blanc.
+
+    Faux veut dire « on ne sait pas », jamais « ca tourne ».
+    """
+    if fichier is None:
+        return False
+    try:
+        with open(fichier, "rb") as f:
+            try:
+                f.seek(-FOND_QUEUE_FIN, os.SEEK_END)
+            except OSError:
+                f.seek(0)   # plus court que la queue qu'on demande
+            queue = f.read()
+    except OSError:
+        return False
+    return bool(_FIN_DE_TACHE.search(queue))
+
+
+def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None,
+                  sortie: str = "") -> float | None:
     """La derniere seconde ou cette tache de fond a ecrit quelque chose. None si on ne sait pas.
 
     Claude Code range chaque sortie sous le dossier de la session, et le NOM du fichier est
@@ -709,6 +796,12 @@ def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None) -> flo
     `subagents/agent-<id>.jsonl` pour un sous-agent delegue, `subagents/workflows/<id>/`
     pour un workflow. C'est la seule preuve de vie qui ne depende d'aucune notification —
     or c'est precisement la notification qui manque quand une tache est tuee.
+
+    La quatrieme piste est ailleurs, et c'est elle qui manquait : une commande lancee en
+    arriere-plan n'ecrit RIEN sous le dossier de la session. Sa sortie part dans un fichier
+    a part (`<tmp>/claude-<uid>/<projet>/<session>/tasks/<id>.output`), donc `preuve_de_vie`
+    rendait None pour toute commande de fond — donc `_fond_muettes` ne pouvait en fermer
+    aucune, et il ne restait que le balayage des six heures. Mesure le 9 decembre 2026.
 
     None n'est pas zero : un fichier qu'on ne trouve pas veut dire « on ne sait pas », et on
     ne ferme jamais une tache sur une ignorance. Meme regle que `_fond_perime` devant une
@@ -720,6 +813,8 @@ def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None) -> flo
     pistes = [base / "tool-results" / f"{cle}.txt",
               base / "subagents" / f"agent-{cle}.jsonl",
               base / "subagents" / "workflows" / cle / "journal.jsonl"]
+    if fichier := fichier_de_sortie(sid, cle, dossier=base, chemin=sortie):
+        pistes.append(fichier)
     dates = []
     for piste in pistes:
         try:
@@ -854,23 +949,27 @@ class Worker:
         dossier = dossier_de_fond(sid)
         maintenant = time.time()
 
-        def vu(cle: str):
+        def vu(cle: str, sortie: str = ""):
             try:
-                date = preuve_de_vie(sid, cle, dossier=dossier)
+                date = preuve_de_vie(sid, cle, dossier=dossier, sortie=sortie)
             except Exception:
                 return None
             return None if date is None else round(max(0.0, maintenant - date), 1)
 
         self._voir("fond", taches=[
             {"id": c, "nom": t["nom"], "cible": t["cible"], "depuis": t["depuis"],
-             "vu": vu(c), "agents": t.get("agents") or []}
+             "vu": vu(c, t.get("sortie") or ""), "agents": t.get("agents") or []}
             for c, t in self._fond.items()
         ])
 
-    def _fond_ouvrir(self, cle: str, nom: str, cible: str, journal: str = ""):
+    def _fond_ouvrir(self, cle: str, nom: str, cible: str, journal: str = "",
+                     sortie: str = ""):
         if cle in self._fond:
             return
-        self._fond[cle] = {"nom": nom, "cible": cible, "depuis": time.time()}
+        # `sortie` : ou cette tache deverse ce qu'elle ecrit. Retenu a l'ouverture parce que
+        # c'est le seul moment ou Claude Code le dit — apres, plus personne ne le redira.
+        self._fond[cle] = {"nom": nom, "cible": cible, "depuis": time.time(),
+                           "sortie": sortie}
         self._fond_du_tour.add(cle)
         if journal:
             try:
@@ -916,14 +1015,43 @@ class Worker:
         fond vraiment silencieuse pendant une demi-heure perd sa pastille, et c'est tout —
         sa notification de fin, si elle arrive, relance le tour comme avant. Un fantome,
         lui, fait mentir la page pendant des heures.
+
+        Depuis le 9 decembre 2026 ce risque-la existe aussi pour les commandes de fond, qui
+        ont enfin une preuve de vie : un `sleep 3600` qui n'ecrit pas une ligne perdra sa
+        pastille au bout d'une demi-heure. C'est assume, et c'est le meme arbitrage — on
+        prefere perdre une pastille qu'en laisser briller une qui ment, parce que seule la
+        seconde fait douter de TOUT ce que la page affiche.
         """
         sid = self._sid_vivant()
+        dossier = dossier_de_fond(sid)
         muettes = []
         for cle, tache in self._fond.items():
-            vu = preuve_de_vie(sid, cle)
+            vu = preuve_de_vie(sid, cle, dossier=dossier, sortie=tache.get("sortie") or "")
             if vu is not None and time.time() - vu > FOND_AGENT_MUET:
                 muettes.append(cle)
         return muettes
+
+    def _fond_finies(self) -> list[str]:
+        """Les taches dont le fichier de sortie porte leur propre FIN.
+
+        C'est la reparation du 9 decembre 2026, et elle vaut au-dela du cas mesure : une
+        fiche ne se fermait QUE sur la notification de fin, donc le jour ou cette
+        notification cesse d'arriver — ici parce que le CLI 2.1.322 la range dans la file
+        des commandes, ou le SDK ne nous la montre pas — toutes les taches de fond
+        deviennent des fantomes a la fois, et plus rien dans le code ne peut le dire.
+
+        On ne demande donc plus a personne de nous prevenir : on regarde ce que la tache a
+        ecrit. `[exited with code 0]` en fin de fichier, c'est fini, un point c'est tout.
+
+        L'inverse n'est pas vrai, et c'est pour ça que ce balayage ne remplace pas les deux
+        autres : une sortie de workflow ne porte jamais cette ligne, et un `/tmp` qu'on
+        vient de ranger n'en porte plus du tout. Absence = « on ne sait pas ».
+        """
+        sid = self._sid_vivant()
+        dossier = dossier_de_fond(sid)
+        return [cle for cle, tache in self._fond.items()
+                if tache_terminee(fichier_de_sortie(sid, cle, dossier=dossier,
+                                                    chemin=tache.get("sortie") or ""))]
 
     def _fond_perime(self) -> list[str]:
         """Les taches trop vieilles pour etre encore croyables — voir FOND_AGE_MAX."""
@@ -935,8 +1063,26 @@ class Worker:
         return [c for c, d in dates if 0.0 < d < vieux]
 
     def _fond_balayer(self) -> bool:
-        """Fermer ce qui a passe l'age, et ce qui n'ecrit plus rien. Vrai si quelque chose part."""
+        """Fermer ce qui a fini, ce qui n'ecrit plus rien, et ce qui a passe l'age.
+
+        Trois regles, de la plus sure a la plus grossiere, et dans cet ordre : une fin
+        ecrite noir sur blanc ferme tout de suite, un silence de trente minutes ferme ce
+        qu'on croit mort, six heures ferment ce dont on ne sait plus rien. Aucune ne depend
+        d'une notification — c'est tout le propos, puisque c'est elle qui manque.
+        """
         parti = False
+        try:
+            finies = self._fond_finies()
+        except Exception:
+            finies = []
+            log.debug("fin des taches de fond illisible", exc_info=True)
+        if finies:
+            log.info("taches de fond finies sans notification de fin : %s", ", ".join(finies))
+            self._voir("log", niveau="INFO", source="fond",
+                       texte=(f"{len(finies)} tâche(s) en arrière-plan ont fini sans que "
+                              "leur notification de fin n'arrive : je les ferme. Leur "
+                              "fichier de sortie porte leur code de retour."))
+            parti = self._fond_fermer(*finies) or parti
         try:
             muettes = self._fond_muettes()
         except Exception:
@@ -950,7 +1096,7 @@ class Worker:
                               f"ligne depuis {round(FOND_AGENT_MUET / 60)} min : je les "
                               "ferme. Rien ne tournait plus — c'est ce qui faisait dire à la "
                               "page « ça travaille » sur une conversation au repos."))
-            parti = self._fond_fermer(*muettes)
+            parti = self._fond_fermer(*muettes) or parti
         perimes = self._fond_perime()
         if not perimes:
             return parti
@@ -960,7 +1106,7 @@ class Worker:
                    texte=(f"{len(perimes)} tâche(s) en arrière-plan ouvertes depuis plus de "
                           f"{round(FOND_AGE_MAX / 3600)} h sans se terminer : je les ferme. "
                           "Rien ne les tenait à jour, donc rien ne tournait plus."))
-        return self._fond_fermer(*perimes)
+        return self._fond_fermer(*perimes) or parti
 
     async def _balayer_le_fond(self):
         """Le seul chemin qui repasse par la quand la conversation est au repos.
@@ -1173,7 +1319,9 @@ class Worker:
         if s := _SOMMAIRE_FOND.search(texte or ""):
             cible = s.group(1).strip()[:_LONGUEUR]
         d = _DOSSIER_FOND.search(texte or "")
-        self._fond_ouvrir(cle, nom, cible, journal=d.group(1) if d else "")
+        s = _SORTIE_FOND.search(texte or "")
+        self._fond_ouvrir(cle, nom, cible, journal=d.group(1) if d else "",
+                          sortie=s.group(1) if s else "")
         return cle
 
     def _fond_notifie(self, texte: str):
