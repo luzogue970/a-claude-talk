@@ -436,6 +436,94 @@ async def qualifier(reponse: str, textes: list[str]) -> list[dict]:
     return fiches_de("".join(morceaux), len(textes))
 
 
+# Combien de propositions on soumet d'un coup a l'arbitrage. Le crible en designe
+# rarement plus de deux ou trois ; la borne existe pour le jour ou un compte rendu de
+# refonte les recouvre toutes, ou un appel de huit lignes coute plus qu'il ne ferme.
+MAX_SOLDE = 8
+
+# Ce qu'on montre du compte rendu. Plus court que pour les fiches : on ne cherche pas a
+# tirer un « pourquoi » du texte, seulement a reconnaitre une chose annoncee comme faite,
+# et c'est la FIN du tour qui le dit.
+REPONSE_SOLDE = 4000
+
+
+async def solder(reponse: str, textes: list[str]) -> list[bool]:
+    """De chaque proposition qui attendait, dire si CE tour vient de la faire.
+
+    Rend autant de verdicts que d'entrees, dans l'ordre, ou [] si le modele n'a pas tenu
+    le compte — meme repli total que `qualifier`, et pour la meme raison : reattribuer a la
+    louche fermerait une proposition sur la foi du travail d'une autre.
+
+    Le modele penche vers NON, et c'est la regle du registre entier : une proposition
+    fermee a tort disparait sans bruit, une proposition gardee a tort se voit et s'ecarte
+    d'un doigt.
+
+    Client jetable, meme raison que `qualifier` : la session du porte-parole garde
+    l'historique des reformulations a l'oral, et y glisser ce travail la pollue pour tous
+    les tours suivants.
+    """
+    textes = [t.strip() for t in (textes or []) if t and t.strip()][:MAX_SOLDE]
+    if not textes:
+        return []
+    compte_rendu = (reponse or "").strip()[-REPONSE_SOLDE:]
+    client = ClaudeSDKClient(ClaudeAgentOptions(
+        model=config.SPEAKER_MODEL,
+        cli_path=config.claude_binary(),
+        cwd=config.WORKDIR,
+        allowed_tools=[],
+        thinking=ThinkingConfigDisabled(type="disabled"),
+        system_prompt=(
+            "Tu relis un compte rendu de developpement, et une liste de choses qui "
+            "attendaient d'etre faites. Pour chaque ligne numerotee, dis si CE compte "
+            "rendu annonce que cette chose-la vient d'etre FAITE.\n\n"
+            "N. faite   — le compte rendu dit l'avoir realisee, livree, corrigee ou mise "
+            "en place.\n"
+            "N. non     — dans tous les autres cas.\n\n"
+            "« non » des que le compte rendu se contente de la mentionner, de la proposer "
+            "de nouveau, d'annoncer qu'il s'y mettra, ou de faire une chose VOISINE sans "
+            "la faire elle. Dans le doute, « non » : une ligne fermee a tort disparait "
+            "sans que personne ne s'en apercoive, alors qu'une ligne gardee a tort reste "
+            "sous les yeux et s'ecarte d'un geste.\n\n"
+            "Rends UNE ligne numerotee par entree, rien avant, rien apres."),
+    ))
+    morceaux: list[str] = []
+    try:
+        await client.connect()
+        await client.query(
+            "=== le compte rendu ===\n" + compte_rendu + "\n\n=== ce qui attendait ===\n"
+            + "\n".join(f"{i}. {t}" for i, t in enumerate(textes, 1)))
+        async for message in client.receive_response():
+            for bloc in getattr(message, "content", []) or []:
+                texte = getattr(bloc, "text", None)
+                if texte:
+                    morceaux.append(texte)
+    except Exception:
+        log.debug("solde impossible", exc_info=True)
+        return []
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+    return verdicts_de("".join(morceaux), len(textes))
+
+
+_FAITE = re.compile(r"^(faite?s?|oui|fait)\b", re.I)
+
+
+def verdicts_de(brut: str, combien: int) -> list[bool]:
+    """Lire les `combien` verdicts de cette reponse, dans l'ordre, ou [].
+
+    Le numero reste le seul lien entre une ligne et son entree, exactement comme pour les
+    fiches : une ligne de preambule decalerait tout d'un cran, et une proposition serait
+    fermee sur le verdict de la precedente.
+    """
+    lignes = _lignes_numerotees(brut, combien)
+    if not lignes:
+        return []
+    return [bool(_FAITE.match(l.strip().strip("«»\"'.").strip())) for l in lignes]
+
+
 def _nu(bout: str, plafond: int) -> str:
     """Un champ du modele, debarrasse de ses guillemets et borne."""
     net = (bout or "").strip().strip("«»\"'").strip()

@@ -45,6 +45,324 @@ def dire(bon, texte):
     print(f"  {'OK  ' if bon else 'ECHEC'} {texte}")
 
 
+# --- TU : ce qu'un tour vient de FAIRE cesse d'attendre ---------------------------------
+def un_compte_rendu_dit_ce_qu_il_a_fait():
+    print("\n=== on reconnaît une chose annoncée comme faite, pas une chose proposée ===")
+    rendu = ("J'ai corrigé le compteur d'ouverture du tableau.\n"
+             "Il faudrait maintenant dater les mesures du carnet.\n"
+             "*77 action(s) : lancé 3, terminé 70*\n"
+             "Le relais de notifications est désormais branché sur Palier.")
+    dites = propositions.accomplies(rendu)
+    dire(any("compteur d'ouverture" in p for p in dites),
+         "« j'ai corrigé … » est un accompli")
+    dire(any("relais de notifications" in p for p in dites),
+         "« est désormais branché » aussi : ce n'est pas toujours « j'ai »")
+    dire(all("faudrait" not in p for p in dites),
+         "« il faudrait » ne l'est pas — c'est l'inverse exact, et un motif large "
+         "fermerait la proposition qu'on vient d'écrire")
+    dire(all("action(s)" not in p for p in dites),
+         "la ligne de bilan des tâches de fond est écartée : elle porte des verbes "
+         "d'accompli par construction et ne parle d'aucune proposition")
+
+    # Le défaut du premier jet : une liste blanche de verbes. « borner » n'y était pas,
+    # donc la ligne survivait au chantier qui venait de la faire. On part de la FORME.
+    dire(propositions.accomplies("J'ai borné l'attente de la liaison à trois secondes."),
+         "un verbe qu'aucune liste n'avait prévu est reconnu quand même : une liste de "
+         "verbes a toujours un verbe de retard, et c'est celui du chantier du jour")
+    dire(propositions.accomplies("On a branché la veille sur le carnet."),
+         "« on a … » compte autant que « j'ai … »")
+
+    # Et ce qui, sous la même forme, ne dit rien d'une action.
+    for faux in ("J'ai proposé de borner l'attente de la liaison.",
+                 "J'ai pensé à colorer les propositions du flux.",
+                 "J'ai vu que l'attente n'était pas bornée.",
+                 "J'ai voulu borner l'attente."):
+        dire(not propositions.accomplies(faux),
+             f"« {faux[:28]}… » n'est pas un accompli : une intention ou un constat "
+             "fermerait la proposition à l'instant où on la pose")
+
+
+def une_ligne_d_un_seul_mot_ne_se_ferme_pas_toute_seule():
+    print("\n=== une proposition trop courte ne se ferme pas sur une coïncidence ===")
+    # Mesuré sur le registre réel : « Dis-moi si j'y vais. » n'a qu'un mot significatif,
+    # donc le moindre compte rendu qui le prononce la recouvre à cent pour cent.
+    courte = {"texte": "Dis-moi si j'y vais."}
+    longue = {"texte": "Borner l'attente de la liaison à trois secondes."}
+    phrases = [propositions._mots("J'ai borné l'attente de la liaison à trois secondes, "
+                                  "et je vais pousser.")]
+    dire(propositions._recouvrement(courte, phrases) == 0.0,
+         "une ligne d'un seul mot ne se ferme pas : elle se trie d'un doigt, et une "
+         "fermeture à tort, elle, disparaît sans bruit")
+    dire(propositions._recouvrement(longue, phrases) >= propositions.SEUIL_ACCOMPLI,
+         "celle qui porte vraiment des mots, oui")
+
+
+def ce_que_le_tour_a_fait_quitte_la_liste():
+    print("\n=== une proposition faite en passant ne reste pas à l'écran ===")
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            propositions.enregistrer(
+                ["Il faudrait borner l'attente de la liaison à trois secondes."],
+                projet="claude-talk", session="ici")
+            propositions.enregistrer(
+                ["On pourrait colorer les propositions dans le flux."],
+                projet="claude-talk", session="ici")
+            fermees, candidates = propositions.solder_accomplies(
+                "J'ai borné l'attente de la liaison à trois secondes, et poussé.",
+                projet="claude-talk")
+            dire(len(fermees) == 1 and "liaison" in fermees[0],
+                 "celle que le tour vient de faire est fermée sans qu'on ait rien "
+                 "demandé : c'est le cas normal d'un chantier")
+            dire(propositions.compter() == 1,
+                 "et elle sort de la liste — une liste qui ne décroît pas ment")
+            dire(any(p["etat"] == "faite" for p in propositions.tranchees()),
+                 "fermée veut dire FAITE, pas effacée : elle se relit sous « déjà "
+                 "tranché », avec son texte")
+            dire(not candidates,
+                 "l'autre n'est même pas soumise à l'arbitre : rien dans le compte "
+                 "rendu ne lui ressemble, donc rien à payer")
+        finally:
+            propositions.FICHIER = ancien
+
+
+def on_ne_ferme_pas_la_proposition_du_projet_d_a_cote():
+    print("\n=== un compte rendu ne parle jamais du dépôt d'à côté ===")
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            propositions.enregistrer(
+                ["Il faudrait borner l'attente de la liaison à trois secondes."],
+                projet="insnap", session="ailleurs")
+            fermees, candidates = propositions.solder_accomplies(
+                "J'ai borné l'attente de la liaison à trois secondes.",
+                projet="claude-talk")
+            dire(not fermees and not candidates,
+                 "les mots se recouvrent, et pourtant rien ne bouge : fermer la ligne "
+                 "d'un autre projet serait exactement la fermeture à tort qu'on refuse")
+            dire(propositions.compter() == 1, "elle attend toujours, chez elle")
+        finally:
+            propositions.FICHIER = ancien
+
+
+def un_tour_qui_ne_fait_rien_ne_ferme_rien():
+    print("\n=== on penche vers GARDER, parce qu'une ligne fermée à tort disparaît ===")
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            propositions.enregistrer(
+                ["Il faudrait borner l'attente de la liaison à trois secondes."],
+                projet="claude-talk", session="ici")
+            fermees, candidates = propositions.solder_accomplies(
+                "Il reste à borner l'attente de la liaison à trois secondes ; "
+                "dis-moi si je m'y mets.", projet="claude-talk")
+            dire(not fermees,
+                 "un tour qui REPROPOSE la chose ne la ferme pas, même mot pour mot")
+            dire(propositions.compter() == 1, "elle attend encore")
+        finally:
+            propositions.FICHIER = ancien
+
+
+def l_arbitre_lit_les_verdicts_par_leur_numero():
+    print("\n=== le numéro est le seul lien entre un verdict et sa proposition ===")
+    import porte_parole as PP
+    dire(PP.verdicts_de("1. faite\n2. non\n3. faite", 3) == [True, False, True],
+         "trois verdicts lus dans l'ordre")
+    dire(PP.verdicts_de("Voici mon avis :\n1. non\n2. faite", 2) == [False, True],
+         "une ligne de préambule ne décale rien : on lit les numéros, pas l'ordre "
+         "d'arrivée")
+    dire(PP.verdicts_de("1. faite", 3) == [],
+         "et un compte qui ne tombe pas juste ne rend RIEN : réattribuer à la louche "
+         "fermerait une proposition sur le travail d'une autre")
+    dire(PP.verdicts_de("1. non — le compte rendu ne fait qu'y toucher", 1) == [False],
+         "un verdict commenté se lit quand même")
+
+
+# --- TI : l'agent solde, et fait trancher ce qu'il ne sait pas ---------------------------
+def l_agent_ferme_ce_que_son_tour_vient_de_faire():
+    print("\n=== l'agent solde ses accomplies, et fait arbitrer le reste ===")
+    source = (Path(__file__).parent / "agent.py").read_text(encoding="utf-8")
+    debut = source.index("async def _debrief")
+    corps = source[debut:source.index("def _noter_propositions", debut)]
+    dire(corps.index("_solder_accomplies") < corps.index("_noter_propositions"),
+         "le solde passe AVANT l'enregistrement des neuves : un compte rendu propose "
+         "et accomplit dans le même texte, et l'ordre inverse fermerait une ligne que "
+         "le tour vient d'ouvrir")
+
+    import agent as A
+
+    class AgentMinimal:
+        class conv:
+            projet = "claude-talk"
+        _dernier_debrief = None
+
+        def __init__(self):
+            self.vus = []
+            self.arbitres = []
+
+        def _voir(self, genre, **d):
+            self.vus.append((genre, d))
+
+        _solder_accomplies = A.Voix._solder_accomplies
+
+        # Doublé : le vrai lance un appel de modèle, et aucune suite par défaut ne dépense
+        # d'argent. Ce qu'on vérifie est qu'il est DEMANDÉ, avec les bonnes lignes.
+        def _arbitrer_plus_tard(self, candidates, reponse=""):
+            self.arbitres.append(([p["texte"] for p in candidates], reponse))
+
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        try:
+            propositions.enregistrer(
+                ["Il faudrait borner l'attente de la liaison à trois secondes."],
+                projet="claude-talk", session="ici")
+            a = AgentMinimal()
+            a._solder_accomplies("J'ai borné l'attente de la liaison à trois secondes.")
+            dire(propositions.compter() == 0, "la ligne est fermée par le tour lui-même")
+            dire(any(g == "propositions" and v.get("faites") for g, v in a.vus),
+                 "la page l'apprend tout de suite : la ligne disparaît sans recharger")
+            dire(a.arbitres and not a.arbitres[0][0],
+                 "et aucun arbitrage n'est demandé quand le crible a tranché seul")
+
+            # Hors boucle, et sur un registre illisible : on ne perd jamais une réponse
+            # pour une liste de bonnes idées.
+            propositions.FICHIER.write_text("{ pas du json", encoding="utf-8")
+            a._solder_accomplies("J'ai tout corrigé.")
+            dire(True, "un registre illisible ne fait pas tomber le tour")
+        finally:
+            propositions.FICHIER = ancien
+
+
+async def l_arbitre_ferme_ce_qu_il_reconnait_et_garde_le_reste():
+    print("\n=== ce que le crible ne sait pas trancher, un modèle le tranche ===")
+    import agent as A
+
+    class AgentMinimal:
+        def __init__(self, verdicts):
+            self.vus = []
+            self.verdicts = verdicts
+
+        def _voir(self, genre, **d):
+            self.vus.append((genre, d))
+
+        _arbitrer = A.Voix._arbitrer
+
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        ancien_pp = sys.modules.get("porte_parole")
+        try:
+            propositions.enregistrer(["Il faudrait borner l'attente de la liaison.",
+                                      "On pourrait colorer les propositions du flux."],
+                                     projet="claude-talk", session="ici")
+            candidates = propositions.ouvertes()
+
+            import types
+            faux = types.ModuleType("porte_parole")
+            vues = []
+
+            async def solder(reponse, textes):
+                vues.append((reponse, list(textes)))
+                # Une faite, une non : c'est le cas qui prouve que le verdict suit SA ligne.
+                return ["liaison" in t for t in textes]
+
+            faux.solder = solder
+            sys.modules["porte_parole"] = faux
+
+            a = AgentMinimal(None)
+            await a._arbitrer(candidates, "J'ai réglé le délai de liaison.")
+            restantes = [p["texte"] for p in propositions.ouvertes()]
+            dire(len(restantes) == 1 and "colorer" in restantes[0],
+                 "le « faite » ferme SA ligne, et le « non » laisse l'autre en place")
+            dire(vues and "délai de liaison" in vues[0][0],
+                 "l'arbitre voit le compte rendu : une ligne jugée hors de son "
+                 "paragraphe ne peut rien dire de ce qui vient d'être fait")
+
+            # Le modèle muet : on ne ferme rien. C'est le repli d'avant, et il est honnête.
+            async def muet(reponse, textes):
+                return []
+
+            faux.solder = muet
+            await a._arbitrer(propositions.ouvertes(), "J'ai coloré le flux.")
+            dire(propositions.compter() == 1,
+                 "un arbitre muet ne ferme rien : sans verdict, la ligne reste sous "
+                 "les yeux plutôt que de disparaître sans bruit")
+        finally:
+            propositions.FICHIER = ancien
+            if ancien_pp is not None:
+                sys.modules["porte_parole"] = ancien_pp
+            else:
+                sys.modules.pop("porte_parole", None)
+
+
+# --- TF : je propose, c'est fait, et la carte cesse de me le proposer --------------------
+async def une_feature_developpee_disparait_de_la_liste():
+    print("\n=== je propose, c'est développé, et la liste cesse de me le proposer ===")
+    import agent as A
+
+    class AgentMinimal:
+        class conv:
+            projet = "claude-talk"
+        _dernier_debrief = None
+
+        def __init__(self):
+            self.vus = []
+
+        def _voir(self, genre, **d):
+            self.vus.append((genre, d))
+
+        _solder_accomplies = A.Voix._solder_accomplies
+
+        def _arbitrer_plus_tard(self, candidates, reponse=""):
+            pass
+
+        def _session_des_propositions(self):
+            return "ici"
+
+        _noter_propositions = A.Voix._noter_propositions
+
+        def _ficher_plus_tard(self, neuves, reponse=""):
+            pass
+
+    with tempfile.TemporaryDirectory() as d:
+        ancien = propositions.FICHIER
+        propositions.FICHIER = Path(d) / "propositions.json"
+        t = Tableau(port=7896, ouvrir=False)
+        url = await t.demarrer()
+        try:
+            t.etat["session"] = json.dumps({"id": "ici", "titre": "la courante"})
+            a = AgentMinimal()
+            # Le tour qui PROPOSE.
+            a._solder_accomplies("Il faudrait borner l'attente de la liaison à trois "
+                                 "secondes : aujourd'hui elle tourne sans fin.")
+            a._noter_propositions("Il faudrait borner l'attente de la liaison à trois "
+                                  "secondes : aujourd'hui elle tourne sans fin.")
+            async with aiohttp.ClientSession() as http:
+                async with http.get(f"{url}/propositions.json") as r:
+                    liste = (await r.json())["liste"]
+                dire(len(liste) == 1 and "liaison" in liste[0]["texte"],
+                     "elle attend, et la page la voit")
+
+                # Le tour qui la FAIT, sans que personne ne l'ait redemandée.
+                a._solder_accomplies(
+                    "J'ai borné l'attente de la liaison à trois secondes ; "
+                    "au-delà, la page le dit au lieu de tourner.")
+                async with http.get(f"{url}/propositions.json") as r:
+                    rendu = await r.json()
+                dire(not rendu["liste"],
+                     "au tour d'après elle a disparu : c'est tout le défaut — « la "
+                     "feature est dev, et la question continue d'exister dans socle »")
+                dire(any(p["etat"] == "faite" for p in rendu.get("traitees", [])),
+                     "et elle se relit sous « déjà tranché », faite : rien ne se perd")
+        finally:
+            await t.arreter()
+            propositions.FICHIER = ancien
+
+
 # --- TU : ce qui propose, et ce qui n'en est pas -----------------------------------------
 def on_reconnait_ce_qui_propose():
     print("\n=== une phrase qui propose est repérée là où elle est écrite ===")
@@ -1091,6 +1409,15 @@ async def principal():
     une_proposition_a_un_etat()
     ce_qui_est_tranche_reste_consultable()
     demander_une_proposition_la_solde()
+    un_compte_rendu_dit_ce_qu_il_a_fait()
+    une_ligne_d_un_seul_mot_ne_se_ferme_pas_toute_seule()
+    ce_que_le_tour_a_fait_quitte_la_liste()
+    on_ne_ferme_pas_la_proposition_du_projet_d_a_cote()
+    un_tour_qui_ne_fait_rien_ne_ferme_rien()
+    l_arbitre_lit_les_verdicts_par_leur_numero()
+    l_agent_ferme_ce_que_son_tour_vient_de_faire()
+    await l_arbitre_ferme_ce_qu_il_reconnait_et_garde_le_reste()
+    await une_feature_developpee_disparait_de_la_liste()
     une_ligne_dit_la_tache_et_pas_le_recit()
     une_ligne_se_reecrit_sans_changer_d_identite()
     la_reecriture_ne_reattribue_jamais_une_ligne_a_une_autre()

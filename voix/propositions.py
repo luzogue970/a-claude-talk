@@ -510,6 +510,121 @@ def resoudre(message: str) -> list[str]:
     return fermees
 
 
+# Ce qui, dans un compte rendu, annonce une chose FAITE.
+#
+# Premiere forme : une liste blanche de verbes (« j'ai ajoute », « j'ai corrige »...). Elle
+# avait le defaut des listes de chemins que `version-projet` evitait deja cote socle : elle
+# a toujours un verbe de retard, et le verbe qui manque est exactement celui du chantier du
+# jour. « J'ai borne l'attente de la liaison a trois secondes » n'y etait pas, donc la ligne
+# restait ouverte pour toujours.
+#
+# On part donc de la FORME — premiere personne, passe compose, participe — et on retranche
+# ce qui, sous cette forme, ne dit rien d'une action : une intention (« j'ai pense »,
+# « j'ai voulu », « j'ai essaye »), un constat (« j'ai vu », « j'ai remarque »), et surtout
+# « j'ai propose », qui est la proposition elle-meme et la fermerait en la posant.
+#
+# Ce n'est pas l'etroitesse du verbe qui protege d'une fermeture a tort, c'est le
+# RECOUVREMENT exige plus bas : une phrase qui reprend la moitie des mots d'une proposition
+# parle de cette proposition-la, quel que soit le verbe qui la porte.
+_PAS_UN_FAIT = (
+    r"(?!(?:propos|sugg[ée]r|envisag|pens|essay|tent|h[ée]sit|souhait|"
+    r"remarqu|constat|compris|oubli)\w*\b"
+    r"|(?:vu|cru|voulu|pu|d[ûu])\b)"
+)
+_PARTICIPE = r"\w{2,}(?:[ée]e?s?|ies?|is|it|ue?s?|erte?s?|eints?)\b"
+
+_ACCOMPLI = re.compile(
+    r"\bc'est (fait|corrig[ée]e?|r[ée]gl[ée]e?|en place|livr[ée]e?|pos[ée]e?)\b"
+    r"|\b(?:j'ai|je l'ai|je les ai|on a|on l'a|nous avons)\s+(?:\w+ment\s+)?"
+    + _PAS_UN_FAIT + _PARTICIPE +
+    r"|\b(est|sont) (d[ée]sormais |maintenant |d[ée]j[àa] )?"
+    r"(fait|faite|faits|faites|corrig[ée]e?s?|r[ée]gl[ée]e?s?|en place|livr[ée]e?s?|"
+    r"branch[ée]e?s?|ajout[ée]e?s?|pos[ée]e?s?|[ée]crite?s?)\b"
+    r"|\btout est (commit[ée]|pouss[ée]|livr[ée]|en place|vert)\b",
+    re.IGNORECASE)
+
+SEUIL_ACCOMPLI = 0.45
+SEUIL_CANDIDAT = 0.30
+
+
+def accomplies(reponse: str) -> list[str]:
+    """Les phrases de ce compte rendu qui annoncent une chose FAITE.
+
+    Phrase par phrase, jamais la reponse entiere : un compte rendu de fin de tour recouvre
+    a peu pres n'importe quelle proposition du meme projet — c'est le meme fichier, les
+    memes noms propres — et tout se fermerait d'un coup.
+
+    La ligne de bilan des taches de fond (« 77 action(s) : lance... ») est ecartee : elle
+    porte des verbes d'accompli par construction et ne parle d'aucune proposition.
+    """
+    gardees = []
+    for phrase in _phrases(_nettoyer(reponse or "")):
+        if phrase.startswith("*") or " action(s)" in phrase:
+            continue
+        if _ACCOMPLI.search(phrase):
+            gardees.append(phrase)
+    return gardees
+
+
+# Combien de mots il faut a une proposition pour qu'un recouvrement veuille dire quelque
+# chose. Mesure le 12 decembre 2026 sur le registre reel : « Dis-moi si j'y vais. » n'a
+# qu'un seul mot significatif, donc n'importe quel compte rendu qui le prononce la recouvre
+# A CENT POUR CENT. Une ligne courte se fermerait sur une coincidence, et c'est exactement
+# la fermeture a tort qui disparait sans bruit. Sous ce plancher, on ne ferme pas — la
+# ligne se trie d'un doigt, ce qui est le geste que ces lignes-la appellent de toute facon.
+MOTS_POUR_TRANCHER = 2
+
+
+def _recouvrement(p: dict, phrases: list[set[str]]) -> float:
+    """Quelle part de cette proposition une phrase d'accompli reprend, au mieux."""
+    siens = [m for m in (_mots(p.get("texte", "")), _mots(p.get("source", "")))
+             if len(m) >= MOTS_POUR_TRANCHER]
+    if not siens or not phrases:
+        return 0.0
+    return max(len(s & m) / len(s) for s in siens for m in phrases)
+
+
+def solder_accomplies(reponse: str, projet: str = "") -> tuple[list[str], list[dict]]:
+    """Fermer ce que CE tour vient de faire, et dire ce qui reste a arbitrer.
+
+    Le defaut qu'on corrige, dit tel quel : « la feature est dev, et la question continue
+    d'exister dans socle ». `resoudre` ne regarde que la DEMANDE — il ferme ce que Mathieu
+    vient de reclamer. Mais une proposition est aussi faite quand personne ne l'a demandee :
+    elle tombe en cours de chantier, l'agent la fait au passage, et rien ne la ferme. La
+    carte du tableau continue alors de proposer de lancer un travail deja livre.
+
+    Deux etages, et chacun est honnete tout seul :
+
+    - le premier FERME, sur un recouvrement fort avec une phrase qui annonce la chose
+      faite. Il est gratuit, synchrone, et mesure a zero fermeture a tort ;
+    - le second ne fait que DESIGNER. En dessous de ce seuil le crible ne sait plus, et
+      c'est un modele qui tranche — en tache de fond, et seulement quand il y a de quoi.
+
+    Mesure du 12 decembre 2026, le crible passe sur le registre reel (78 lignes) croise
+    avec les soixante derniers transcripts : DIX propositions fermees, et les dix etaient
+    deja tranchees a la main. Aucune ouverte touchee. C'est cette mesure-la, et pas
+    l'etroitesse d'une liste de verbes, qui autorise le premier etage a fermer tout seul.
+
+    On filtre par PROJET, pas par session : une session se reprend et change
+    d'identifiant, alors qu'un compte rendu ne parle jamais du depot d'a cote. Fermer la
+    proposition d'un autre projet parce que les mots se recouvrent serait exactement la
+    fermeture a tort qu'on refuse.
+    """
+    phrases = [m for m in (_mots(p) for p in accomplies(reponse)) if m]
+    if not phrases:
+        return [], []
+    fermees: list[str] = []
+    candidates: list[dict] = []
+    for p in ouvertes(projet):
+        score = _recouvrement(p, phrases)
+        if score >= SEUIL_ACCOMPLI:
+            marquer(p["cle"], "faite")
+            fermees.append(p.get("texte", ""))
+        elif score >= SEUIL_CANDIDAT:
+            candidates.append(p)
+    return fermees, candidates
+
+
 # Ce qui, en tete d'un message, REPOND sans rien reprendre de la question. « oui »,
 # « vas-y », « le second » : trois caracteres qui tranchent, et aucun mot commun avec ce
 # qui a ete demande. Sans cette liste, la reponse la plus frequente — celle qu'on dit a la

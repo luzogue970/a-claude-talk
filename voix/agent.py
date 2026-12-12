@@ -1002,6 +1002,10 @@ class Voix(Agent):
         # elle est écrite une fois, dans le message qu'on n'écoute plus parce que la tâche
         # est finie, et le message suivant l'enterre. C'est le seul endroit où l'on tient
         # le texte complet d'une réponse : après, il n'existe plus que dans le flux.
+        # Et ce que ce tour vient de FAIRE cesse d'attendre. Avant l'enregistrement des
+        # neuves, jamais apres : un compte rendu propose et accomplit dans le meme texte,
+        # et solder apres fermerait une ligne que le tour vient d'ouvrir.
+        self._solder_accomplies(ecrit)
         self._noter_propositions(ecrit)
         if self._dernier_debrief:
             self._paroles[cle] = self._dernier_debrief
@@ -1122,6 +1126,74 @@ class Voix(Agent):
         # La page relit sa liste : les lignes qu'elle affiche viennent de changer de texte,
         # certaines ont disparu, et rien d'autre ne le lui dirait.
         self._voir("propositions", total=propositions.compter(), triees=sorties)
+
+    def _solder_accomplies(self, ecrit: str | None) -> None:
+        """Fermer les propositions que CE tour vient de faire.
+
+        Le defaut, dit tel quel : « la feature est dev, et la question continue d'exister
+        dans socle ». `_solder_propositions` ne regarde que la demande de Mathieu ; il ne
+        voit donc jamais ce qui se fait sans qu'on l'ait reclame, c'est-a-dire le cas
+        normal d'un chantier. La carte du tableau continuait alors de proposer de lancer
+        un travail deja livre — et une liste qui ne decroit pas se ferme et ne se rouvre
+        plus.
+
+        Tout est entoure, meme raison que `_noter_propositions` : une liste de bonnes
+        idees ne vaut pas qu'on perde une reponse parce que son fichier JSON etait
+        illisible.
+        """
+        try:
+            texte = ecrit or self._dernier_debrief or ""
+            fermees, candidates = propositions.solder_accomplies(
+                texte, projet=getattr(self.conv, "projet", "") or "")
+        except Exception:
+            log.debug("propositions : solde des accomplies impossible", exc_info=True)
+            return
+        if fermees:
+            self._voir("propositions", faites=len(fermees), total=propositions.compter())
+        self._arbitrer_plus_tard(candidates, texte)
+
+    def _arbitrer_plus_tard(self, candidates: list[dict], reponse: str = "") -> None:
+        """Faire trancher par un modele celles que le crible ne sait pas trancher.
+
+        Meme forme que `_ficher_plus_tard`, et pour les memes raisons : en tache de fond,
+        parce que rien ne l'attend ; hors boucle on ne tente rien, et le crible seul fait
+        foi — c'est exactement le repli prevu, et c'est le comportement d'avant.
+
+        L'appel ne part QUE si le crible a designe quelqu'un. Un tour qui ne raconte aucun
+        accompli, ou qui n'en raconte aucun ressemblant a ce qui attend, ne coute rien.
+        """
+        if not candidates:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        asyncio.create_task(self._arbitrer(candidates, reponse))
+
+    async def _arbitrer(self, candidates: list[dict], reponse: str = "") -> None:
+        try:
+            from porte_parole import solder
+            verdicts = await solder(reponse, [p.get("texte", "") for p in candidates])
+        except Exception:
+            log.debug("arbitrage du solde indisponible", exc_info=True)
+            return
+        if not verdicts:
+            return
+        fermees = 0
+        for p, faite in zip(candidates, verdicts):
+            if not faite:
+                continue
+            try:
+                # L'etat de Mathieu, pas un etat a part : ce qui est fait est fait, et la
+                # ligne reste lisible sous « deja tranche ». Rien ne disparait vraiment.
+                if propositions.marquer(p["cle"], "faite"):
+                    fermees += 1
+            except Exception:
+                log.debug("solde non ecrit", exc_info=True)
+        if fermees:
+            # La page relit sa liste : des lignes viennent d'en sortir, et rien d'autre ne
+            # le lui dirait.
+            self._voir("propositions", faites=fermees, total=propositions.compter())
 
     def _garder_question(self, question: str | None, reponse: str) -> None:
         """Une question laissee sans reponse ne se perd pas : elle rejoint la liste.
