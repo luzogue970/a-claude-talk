@@ -1432,6 +1432,34 @@ async def un_long_message_arrive_entier():
         pass
 
 
+async def l_etat_dit_sur_quel_code_l_agent_tourne():
+    """Un agent charge son code au demarrage et ne le relira jamais : une session ouverte
+    depuis deux jours tourne sur le code d'il y a deux jours, et rien dehors ne le disait.
+
+    Le champ existait — il voyageait dans le pouls, c'est-a-dire uniquement vers les pages
+    deja ouvertes. Le tableau de bord, lui, ne lit que /etat.json : il ne pouvait pas
+    savoir laquelle des neuf conversations est en retard, donc il offrait « remettre sur
+    le code ecrit » aux neuf. Un bouton toujours offert ne dit plus rien.
+    """
+    print("\n=== /etat.json dit sur quelle version du code cette conversation tourne ===")
+    t = Tableau(port=7896, ouvrir=False)
+    url = await t.demarrer()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url + "/etat.json") as r:
+                d = json.loads(await r.text())
+    finally:
+        await t.arreter()
+    code = d.get("deploiement")
+    dire(isinstance(code, dict), f"/etat.json porte « deploiement » : {code!r}")
+    if isinstance(code, dict):
+        dire(set(("version", "retard", "a_jour")) <= set(code),
+             f"avec de quoi trancher sans rien recalculer dehors : {sorted(code)}")
+        dire(isinstance(code.get("a_jour"), bool) and isinstance(code.get("retard"), int),
+             "« a_jour » est un booleen et « retard » un nombre de commits — "
+             "ce qui regarde du dehors n'a rien a interpreter")
+
+
 async def principal():
     logging.disable(logging.CRITICAL)  # le traceback attendu n'a pas a polluer la sortie
     await une_commande_qui_leve_ne_tue_pas_la_socket()
@@ -1446,6 +1474,7 @@ async def principal():
     le_plafond_suit_le_plancher()
     await l_etat_survit_a_l_eviction()
     await l_etat_se_lit_sans_page()
+    await l_etat_dit_sur_quel_code_l_agent_tourne()
     le_resume_du_fond_tient_dans_une_sonde()
     les_cles_du_fond_ne_mentent_jamais_par_omission()
     await le_pouls_porte_les_cles_du_fond()

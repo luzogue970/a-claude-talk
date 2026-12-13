@@ -1059,6 +1059,14 @@ class Tableau:
             # finies d'un bout a l'autre. La page de la conversation le montre depuis
             # novembre ; ce qui la regarde du dehors n'avait rien, donc se trompait.
             "fond": resume_du_fond(etat),
+            # Quelle version du code cet agent fait-il tourner, et combien de commits ont
+            # ete ecrits depuis. Publie ICI, et plus seulement dans le pouls : le pouls ne
+            # va qu'aux pages ouvertes, alors que ce qui regarde la session du dehors —
+            # le tableau — ne lit que /etat.json. Il ne pouvait donc pas savoir qu'une
+            # conversation tourne sur le code d'avant-hier, et proposait « remettre sur le
+            # code ecrit » sur les neuf, y compris celles qui etaient deja a jour : un
+            # bouton toujours offert ne dit plus rien, et on cessait de le regarder.
+            "deploiement": deploiement.etat(),
             # « pret » : l'agent a branche ses commandes. Avant, la page repond mais un
             # message n'a personne pour le recevoir — c'est ce qu'un lanceur doit attendre.
             "pret": self._on_commande is not None,
