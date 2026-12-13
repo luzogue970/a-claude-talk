@@ -787,6 +787,37 @@ def tache_terminee(fichier: Path | None) -> bool:
     return bool(_FIN_DE_TACHE.search(queue))
 
 
+def agent_fini(cle: str, dossier: Path | None) -> bool:
+    """Vrai quand Claude Code a ECRIT que ce sous-agent delegue avait fini.
+
+    Mesure le 13 decembre 2026 sur la conversation « Produits telephone BURGA » du depot
+    prompts : deux sous-agents web-fetch avaient rendu leur rapport a 22 h 04 et 22 h 05, le
+    tour s'etait termine a 22 h 10 avec une reponse complete a l'ecran — et a 22 h 32 la
+    pastille annonçait toujours « 2 en arriere-plan ». Aucune des trois regles de fermeture
+    ne pouvait les voir : un sous-agent n'ecrit pas de `[exited with code 0]` (ce fichier-la
+    n'existe que pour une commande de fond), il n'avait pas six heures, et son silence
+    n'atteindrait la demi-heure qu'a 22 h 35. Une demi-heure de mensonge, alors que la
+    reponse etait sur le disque depuis le debut.
+
+    Car elle y est, explicite : `subagents/agent-<id>.meta.json` porte `"finished": true`
+    des que l'agent a rendu. C'est la meme nature de preuve que `[exited with code 0]` —
+    ecrite par le CLI, jamais par nous, et qui ne depend d'aucune notification.
+
+    Faux veut dire « on ne sait pas », jamais « ca tourne » : un agent tue net n'aura jamais
+    ce drapeau, et c'est le balayage des muettes qui le ramassera.
+    """
+    if dossier is None or not cle:
+        return False
+    try:
+        brut = (dossier / "subagents" / f"agent-{cle}.meta.json").read_text("utf-8")
+    except OSError:
+        return False
+    try:
+        return json.loads(brut).get("finished") is True
+    except ValueError:
+        return False
+
+
 def preuve_de_vie(sid: str | None, cle: str, dossier: Path | None = None,
                   sortie: str = "") -> float | None:
     """La derniere seconde ou cette tache de fond a ecrit quelque chose. None si on ne sait pas.
@@ -1032,7 +1063,12 @@ class Worker:
         return muettes
 
     def _fond_finies(self) -> list[str]:
-        """Les taches dont le fichier de sortie porte leur propre FIN.
+        """Les taches dont la FIN est ecrite sur le disque, chacune a sa maniere.
+
+        Une commande de fond la pose a la queue de son fichier de sortie (`[exited with
+        code 0]`), un sous-agent delegue dans son `.meta.json` (`"finished": true`). Les
+        deux sont ecrites par le CLI, et c'est tout ce qui compte : elles ne dependent
+        d'aucune notification.
 
         C'est la reparation du 9 decembre 2026, et elle vaut au-dela du cas mesure : une
         fiche ne se fermait QUE sur la notification de fin, donc le jour ou cette
@@ -1050,7 +1086,8 @@ class Worker:
         sid = self._sid_vivant()
         dossier = dossier_de_fond(sid)
         return [cle for cle, tache in self._fond.items()
-                if tache_terminee(fichier_de_sortie(sid, cle, dossier=dossier,
+                if agent_fini(cle, dossier)
+                or tache_terminee(fichier_de_sortie(sid, cle, dossier=dossier,
                                                     chemin=tache.get("sortie") or ""))]
 
     def _fond_perime(self) -> list[str]:
@@ -1080,8 +1117,8 @@ class Worker:
             log.info("taches de fond finies sans notification de fin : %s", ", ".join(finies))
             self._voir("log", niveau="INFO", source="fond",
                        texte=(f"{len(finies)} tâche(s) en arrière-plan ont fini sans que "
-                              "leur notification de fin n'arrive : je les ferme. Leur "
-                              "fichier de sortie porte leur code de retour."))
+                              "leur notification de fin n'arrive : je les ferme. Elles ont "
+                              "écrit leur propre fin sur le disque."))
             parti = self._fond_fermer(*finies) or parti
         try:
             muettes = self._fond_muettes()
@@ -2046,7 +2083,19 @@ class Worker:
                         # de suite, le travail continue ». On ne peut pas encore ouvrir la
                         # ligne — l'identifiant de la tache n'existera qu'au retour.
                         en_fond = bool(args.get("run_in_background"))
-                        if en_fond or block.name in FOND_IMPLICITE:
+                        # Et `run_in_background: false` EXPLICITE est tout aussi fiable
+                        # dans l'autre sens. Mesure du 13 decembre 2026 : le rapport d'un
+                        # agent de premier plan se termine depuis peu par « agentId: xxx
+                        # (use SendMessage with to: ... to continue this agent) ». C'est une
+                        # adresse — « tu peux lui reparler » — pas un signe de vie, et
+                        # `_MARQUE_FOND` l'attrapait : chaque agent du premier plan ouvrait
+                        # une fiche « en arriere-plan » au moment precis ou il finissait.
+                        # Un Agent ou un Workflow ne migre jamais en fond tout seul,
+                        # contrairement a un Bash qui depasse son delai : la declaration
+                        # vaut donc verdict, et seulement pour ces deux-la.
+                        premier_plan = (block.name in FOND_IMPLICITE
+                                        and args.get("run_in_background") is False)
+                        if not premier_plan and (en_fond or block.name in FOND_IMPLICITE):
                             self._attente_fond[block.id] = (block.name, entree[1])
                         if block.name in OUTILS_DELEGUES and not delegue:
                             self._agent_ouvrir(block.id, args, entree[1])

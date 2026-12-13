@@ -678,6 +678,190 @@ def une_tache_finie_sans_notification_s_eteint_quand_meme():
          "la page ne montre plus rien en arrière-plan sur une conversation au repos — "
          "c'est exactement ce qu'on voyait et qui était faux")
 
+def la_fin_ecrite_d_un_sous_agent_se_lit_dans_son_meta():
+    """TU — mesure du 13 décembre 2026, conversation « Produits téléphone BURGA ».
+
+    Deux sous-agents avaient rendu leur rapport à 22 h 04 et 22 h 05, le tour s'était
+    terminé à 22 h 10 avec une réponse complète à l'écran, et à 22 h 32 la pastille
+    annonçait encore « 2 en arrière-plan ». Aucune des trois règles ne pouvait les voir :
+    un sous-agent n'écrit pas de `[exited with code 0]`, il n'avait pas six heures, et son
+    silence n'aurait atteint la demi-heure qu'à 22 h 35.
+
+    La réponse était pourtant sur le disque depuis le début, écrite par le CLI lui-même.
+    """
+    print("\n=== un sous-agent écrit sa propre fin, et on sait enfin la lire ===")
+    import tempfile
+    from worker import agent_fini
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "subagents").mkdir()
+        rendu = base / "subagents" / "agent-a1c9.meta.json"
+        rendu.write_text(json.dumps(
+            {"agentType": "web-fetch", "description": "Chercher un bleu canard chez BURGA",
+             "requestShape": "background", "finished": True}), encoding="utf-8")
+        encours = base / "subagents" / "agent-b2d0.meta.json"
+        encours.write_text(json.dumps(
+            {"agentType": "Explore", "description": "Balayer le dépôt"}), encoding="utf-8")
+        casse = base / "subagents" / "agent-c3e1.meta.json"
+        casse.write_text("{ceci n'est pas du JSON", encoding="utf-8")
+
+        dire(agent_fini("a1c9", base) is True,
+             "l'agent qui a rendu son rapport est reconnu fini — c'est écrit noir sur "
+             "blanc, et personne n'avait besoin de nous prévenir")
+        dire(agent_fini("b2d0", base) is False,
+             "celui qui n'a pas encore le drapeau n'est PAS déclaré fini : il travaille "
+             "peut-être, et on ne ferme jamais sur une supposition")
+        dire(agent_fini("jamais-vu", base) is False,
+             "un agent sans fiche sur le disque non plus : absent veut dire « on ne sait "
+             "pas », pas « c'est fini »")
+        dire(agent_fini("c3e1", base) is False,
+             "un fichier illisible ne fait pas tomber le balayage, et ne ferme rien")
+        dire(agent_fini("a1c9", None) is False and agent_fini("", base) is False,
+             "sans dossier ni clé, on répond non plutôt que de lever")
+
+
+def un_sous_agent_qui_a_rendu_sa_copie_n_attend_pas_la_demi_heure():
+    """TI — la règle branchée au balayage, et le délai qu'elle supprime."""
+    print("\n=== la fiche s'éteint à la seconde où l'agent a rendu ===")
+    import tempfile
+    import worker as W
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "subagents").mkdir()
+        (base / "subagents" / "agent-fini1.meta.json").write_text(
+            json.dumps({"finished": True}), encoding="utf-8")
+        (base / "subagents" / "agent-fini1.jsonl").write_text("{}\n", encoding="utf-8")
+        (base / "subagents" / "agent-court.meta.json").write_text(
+            json.dumps({"description": "cherche encore"}), encoding="utf-8")
+        (base / "subagents" / "agent-court.jsonl").write_text("{}\n", encoding="utf-8")
+
+        w = neuf()
+        w._sid_vivant = lambda: "sid"
+        maintenant = time.time()
+        w._fond = {
+            "fini1": {"nom": "Agent", "cible": "Chercher un bleu canard",
+                      "depuis": maintenant - 300, "sortie": "", "journal": ""},
+            "court": {"nom": "Agent", "cible": "Lire la conversation",
+                      "depuis": maintenant - 300, "sortie": "", "journal": ""},
+        }
+        vrai = W.dossier_de_fond
+        W.dossier_de_fond = lambda sid: base
+        try:
+            finies = w._fond_finies()
+            dire(finies == ["fini1"],
+                 f"seul l'agent qui a rendu est déclaré fini : {finies}")
+            dire(w._fond_muettes() == [],
+                 "et il n'est pas « muet » — il vient d'écrire : sans cette règle-là, il "
+                 f"faudrait {int(W_FOND_AGENT_MUET // 60)} min de silence pour le voir")
+            dire(w._fond_balayer() is True, "le balayage dit qu'il a fermé quelque chose")
+        finally:
+            W.dossier_de_fond = vrai
+
+        dire(taches(w) == ["court"],
+             f"la fiche de l'agent rendu disparaît, l'autre reste : {taches(w)}")
+        dit = " ".join(str(x.get("texte", "")) for g, x in w._tableau.publies if g == "log")
+        dire("arrière-plan" in dit,
+             f"et ça se dit, au lieu de disparaître sans un mot — « {dit[:80]}… »")
+
+
+def je_lance_une_recherche_en_fond_elle_rend_et_la_pastille_s_eteint():
+    """TF — le parcours tel qu'il s'est vécu le 13 décembre 2026."""
+    print("\n=== fonctionnel : l'agent de fond rend son rapport, la pastille s'éteint ===")
+    import tempfile
+    import worker as W
+
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d)
+        (base / "subagents").mkdir()
+        vrai = W.dossier_de_fond
+        W.dossier_de_fond = lambda sid: base
+        try:
+            w = neuf()
+            w._sid_vivant = lambda: "sid"
+            drainer(w, [
+                AssistantMessage(content=[ToolUseBlock(
+                    id="toolu_1", name="Agent",
+                    input={"description": "Chercher un bleu canard chez BURGA",
+                           "subagent_type": "web-fetch", "run_in_background": True,
+                           "prompt": "…"})], model="opus"),
+                UserMessage(content=[ToolResultBlock(
+                    tool_use_id="toolu_1",
+                    content="Async agent launched successfully.\n"
+                            "agentId: a1c99bef964a4b608 (internal ID - do not mention)")]),
+                AssistantMessage(content=[TextBlock(
+                    text="Je cherche, je te dis ce que je trouve.")], model="opus"),
+                fin(),
+            ])
+            dire(taches(w) == ["a1c99bef964a4b608"],
+                 f"la recherche s'affiche comme tournant en arrière-plan : {taches(w)}")
+
+            # L'agent rend son rapport. Aucune notification ne nous parvient.
+            (base / "subagents" / "agent-a1c99bef964a4b608.meta.json").write_text(
+                json.dumps({"agentType": "web-fetch", "finished": True}), encoding="utf-8")
+
+            drainer(w, [
+                AssistantMessage(content=[TextBlock(text="Voilà ce que j'ai trouvé.")],
+                                 model="opus"),
+                fin(2),
+            ])
+            dire(taches(w) == [],
+                 f"et au tour suivant la pastille est éteinte : {taches(w)} — la réponse "
+                 "finale et la page disent enfin la même chose")
+        finally:
+            W.dossier_de_fond = vrai
+
+
+def un_agent_du_premier_plan_n_ouvre_aucune_fiche_de_fond():
+    """TF — l'autre moitié du 13 décembre 2026, et elle se voyait encore moins.
+
+    Le rapport d'un agent lancé au PREMIER plan se termine désormais par « agentId: xxx
+    (use SendMessage with to: 'xxx' to continue this agent) ». C'est une adresse — « tu
+    peux lui reparler » — pas un signe de vie. `_MARQUE_FOND` l'attrapait : chaque agent
+    du premier plan ouvrait une fiche « en arrière-plan » au moment précis où il finissait,
+    et elle y restait une demi-heure.
+    """
+    print("\n=== fonctionnel : un agent qui a déjà rendu n'ouvre rien ===")
+    w = neuf()
+    rapport = ("Voici ce que dit la conversation partagée : …\n\n"
+               "agentId: ae218421d5f0ed9ec (use SendMessage with to: "
+               "'ae218421d5f0ed9ec', summary: '<5-10 word recap>' to continue this agent)")
+    drainer(w, [
+        AssistantMessage(content=[ToolUseBlock(
+            id="toolu_1", name="Agent",
+            input={"description": "Lire une conversation ChatGPT partagée",
+                   "subagent_type": "web-fetch", "run_in_background": False,
+                   "prompt": "…"})], model="opus"),
+        UserMessage(content=[ToolResultBlock(tool_use_id="toolu_1", content=rapport)]),
+        AssistantMessage(content=[TextBlock(text="La conversation dit ceci.")], model="opus"),
+        fin(),
+    ])
+    dire(taches(w) == [],
+         f"son rapport ne vaut pas lancement : rien ne s'affiche en arrière-plan "
+         f"{taches(w)}")
+    dire(w._tableau.dernier("agents")["liste"] == [],
+         "et sa fiche de délégué s'éteint aussi — elle restait allumée « en fond » sur un "
+         "agent dont on tenait déjà le rapport")
+
+    # Le même outil SANS le drapeau : la valeur par défaut est « en fond », et là il faut
+    # bien que ça s'allume. La règle ne doit pas éteindre ce cas-là en passant.
+    w2 = neuf()
+    drainer(w2, [
+        AssistantMessage(content=[ToolUseBlock(
+            id="toolu_2", name="Agent",
+            input={"description": "Veille terrain", "subagent_type": "Explore"})],
+            model="opus"),
+        UserMessage(content=[ToolResultBlock(
+            tool_use_id="toolu_2",
+            content="Async agent launched successfully.\nagentId: ag_42")]),
+        fin(),
+    ])
+    dire(taches(w2) == ["ag_42"],
+         f"sans le drapeau, l'Agent part en fond par défaut, et la fiche s'ouvre : "
+         f"{taches(w2)}")
+
+
 def ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript():
     print("\n=== ce qu'un agent de workflow fait, lu a la fin de son transcript ===")
     import tempfile
@@ -1141,6 +1325,10 @@ def main():
     une_fin_ecrite_dans_le_fichier_de_sortie_se_lit()
     une_commande_de_fond_se_date_par_son_fichier_de_sortie()
     une_tache_finie_sans_notification_s_eteint_quand_meme()
+    la_fin_ecrite_d_un_sous_agent_se_lit_dans_son_meta()
+    un_sous_agent_qui_a_rendu_sa_copie_n_attend_pas_la_demi_heure()
+    je_lance_une_recherche_en_fond_elle_rend_et_la_pastille_s_eteint()
+    un_agent_du_premier_plan_n_ouvre_aucune_fiche_de_fond()
     ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript()
     le_workflow_montre_ses_agents_puis_s_eteint()
     un_tour_relance_par_une_tache_de_fond_rallume_le_travail()
