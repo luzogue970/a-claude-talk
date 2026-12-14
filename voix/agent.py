@@ -1714,7 +1714,32 @@ async def entrypoint(ctx: JobContext):
     # rouvre, quand elle s'est fermee sur un tour. Sans elle, il ne sait que reessayer trois
     # fois contre un refus date — et les trois echouent par construction.
     worker.quota = quota
-    await worker.start()
+    try:
+        await worker.start()
+    except BaseException:
+        # Le tableau ECOUTE depuis le haut de cette fonction, et le rappel de fermeture
+        # qui le referme n'est pose que tout en bas : un demarrage qui leve ici laissait
+        # donc un processus sans conversation, accroche a son port pour toujours.
+        #
+        # Mesure du 14 decembre 2026 : l'agent de « echec » est mort le 8 a 11h01 sur une
+        # session a reprendre qui n'existait plus, et son processus tenait encore le port
+        # 7801 six jours plus tard — en ecoute, sans jamais repondre. Le lanceur voyait un
+        # port occupe et attendait. « Ca met plus d'une minute et ca ne s'ouvre pas. »
+        #
+        # Un demarrage rate doit rendre le port, pour que la conversation suivante
+        # reparte. Sans ca, chaque plantage au demarrage condamne la conversation.
+        log.exception("demarrage impossible — on rend le port et on s'arrete")
+        try:
+            if porte_parole.client:
+                await porte_parole.client.disconnect()
+        except Exception:
+            log.debug("fermeture du porte-parole", exc_info=True)
+        try:
+            inscription.liberer()
+        except Exception:
+            log.debug("liberation du pupitre", exc_info=True)
+        await tableau.arreter()
+        raise
     agent = Voix(worker, porte_parole, tableau, quota, conv)
 
     valeurs = config.resume()

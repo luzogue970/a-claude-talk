@@ -41,6 +41,8 @@ SUITES = [
      "réglages généraux : un seul endroit, les sessions neuves et celles qui tournent", False),
     ("reprise", "test_reprise_effort.py", "py",
      "reconstruire le client (effort, modèle) sans perdre la conversation", False),
+    ("session-disparue", "test_session_disparue.py", "py",
+     "une conversation a reprendre qui n'existe plus repart a neuf, et rend son port", False),
     ("attente", "test_attente_reponse.py", "py",
      "une question attend sa réponse : sans délai, visible, et elle survit", False),
     ("effort-cache", "test_effort_cache.py", "py",

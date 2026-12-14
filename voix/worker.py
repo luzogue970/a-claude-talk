@@ -451,6 +451,21 @@ SILENCE_MAX_TOUR_S = 20 * 60
 PAS_DE_VEILLE = 30
 
 
+def session_introuvable(erreur: BaseException) -> bool:
+    """Le SDK dit-il que la session qu'on voulait reprendre n'existe plus ?
+
+    Pourquoi sur le TEXTE et pas sur un type : le CLI signale ce cas par un
+    `ResultError`, qui est aussi celui de n'importe quel autre arret terminal. Prendre
+    tous les `ResultError` pour une session manquante ferait repartir a neuf sur un mur
+    de quota ou une panne reseau — c'est-a-dire perdre la conversation justement quand
+    elle est recuperable. La phrase, elle, ne designe que ce cas-la.
+
+    On accepte les deux redactions vues : « No conversation found with session ID » et
+    « No conversation found with session id ».
+    """
+    return "no conversation found with session id" in str(erreur).lower()
+
+
 def reprenable(journal: "Journal") -> bool:
     """Est-ce une panne technique, ou une decision ?
 
@@ -1652,7 +1667,34 @@ class Worker:
             except Exception:
                 log.debug("attente du transcript impossible", exc_info=True)
         self.client = ClaudeSDKClient(self._options(reprendre=sid))
-        await self.client.connect()
+        try:
+            await self.client.connect()
+        except Exception as souci:
+            # Une session a reprendre qui n'existe PLUS ne doit pas emporter la
+            # conversation. Mesure du 14 decembre 2026 : le 8 a 11h01, l'agent de
+            # « echec » est mort ici sur
+            #   ResultError: No conversation found with session ID: f940f22d-...
+            # — un identifiant retenu dans le carnet alors que Claude Code avait efface
+            # le transcript. Le travail LiveKit est tombe, mais le processus, lui, est
+            # reste six jours accroche au port 7801 : la conversation etait devenue
+            # impossible a ouvrir, sans un mot d'explication.
+            #
+            # Ouvrir une conversation neuve est exactement ce que `_a_reprendre` aurait
+            # fait s'il avait su. On le fait donc ici, ou on l'apprend.
+            if not sid or not session_introuvable(souci):
+                raise
+            log.warning("session %s introuvable — on repart a neuf", sid[:8],
+                        exc_info=True)
+            self.reprise = None
+            self._voir("log", niveau="WARNING", source="session",
+                       texte=(f"la conversation {sid[:8]} n'existe plus — "
+                              "nouvelle conversation"))
+            try:
+                await self.client.disconnect()
+            except Exception:
+                log.debug("fermeture du client mort-ne", exc_info=True)
+            self.client = ClaudeSDKClient(self._options(reprendre=None))
+            await self.client.connect()
         self._pompe = asyncio.create_task(self._drainer())
         self._balayeur = asyncio.create_task(self._balayer_le_fond())
         # L'ETAT vide, publie tout de suite. Un etat jamais publie n'est pas rejoue a la
