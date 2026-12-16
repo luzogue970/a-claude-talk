@@ -657,11 +657,27 @@ async def l_etat_se_lit_sans_page():
         dire(d["debut"] > _t.time() - d["depuis"] - 5 or d["depuis"] < 5,
              "et il ne se confond pas avec l'age de l'agent")
 
+        # Sur QUOI elle travaille, en clair : la phrase que le CLI ecrit lui-meme pour
+        # chaque outil. C'est ce qu'on venait lire en ouvrant la conversation.
+        t.publier("outil", nom="Grep", cible="titre dans voix")
+        t.publier("outil", nom="Bash", cible="Lancer la suite complète")
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url + "/etat.json") as r:
+                da = _json.loads(await r.text())
+        dire(da["activite"]["quoi"] == "Lancer la suite complète",
+             f"ce qu'elle fait a l'instant se lit sans ouvrir la page : {da['activite']}")
+        dire(da["activite"]["outil"] == "Bash", "avec l'outil qui le fait")
+
         t.publier("travail", actif=False, reponse="Les cartes sont refaites, relis la deuxième.")
         async with aiohttp.ClientSession() as s:
             async with s.get(url + "/etat.json") as r:
                 d2 = _json.loads(await r.text())
         dire(d2["travail"] is False, "la fin du travail se lit aussitot — c'est le signal attendu")
+        # Le tour est fini : plus d'activite. Une vieille phrase qu'on croit fraiche est
+        # pire que rien — c'est tout le defaut du titre de session, qui datait du premier
+        # sujet de la conversation et ne bougeait plus.
+        dire(d2["activite"]["quoi"] == "",
+             f"et ce qu'elle faisait ne traine pas une fois le tour fini : {d2['activite']}")
         dire(d2["inactif"] >= 0, f"et l'inactivite est mesuree ({d2['inactif']} s)")
         # Un superviseur qui ne passe que toutes les quinze secondes manquait les tours
         # plus courts : il n'avait jamais vu le travail commencer. Une date de fin qui

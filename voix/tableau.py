@@ -1002,6 +1002,26 @@ class Tableau:
                 debut = horloge(travail["t"])
             else:
                 fin = horloge(travail["t"])
+        # Sur QUOI elle travaille en ce moment, en clair. Le dernier outil du tour en
+        # cours porte deja la phrase ecrite par le CLI lui-meme (« Lancer la suite
+        # complete », « Chercher le titre cote claude-talk ») : c'est ce qui se lit sans
+        # ouvrir la conversation, et c'etait la seule raison d'ouvrir la conversation.
+        # Borne au tour courant, sinon la ligne afficherait pour toujours la derniere
+        # chose faite il y a six mois — exactement le defaut du titre de session.
+        activite = {"quoi": "", "outil": "", "quand": 0.0}
+        if travail.get("actif"):
+            depart = float(travail.get("t") or 0.0)
+            for evenement in reversed(self.histoire):
+                if float(evenement.get("t") or 0.0) < depart:
+                    break
+                if evenement.get("genre") != "outil":
+                    continue
+                activite = {
+                    "quoi": str(evenement.get("cible") or "")[:120],
+                    "outil": str(evenement.get("nom") or ""),
+                    "quand": horloge(evenement.get("t") or 0.0),
+                }
+                break
         return web.json_response({
             "projet": valeurs.get("projet", ""),
             "port": self.port,
@@ -1018,6 +1038,10 @@ class Tableau:
             "reponse": str(travail.get("reponse") or "")[:200],
             "micro": bool((etat.get("micro") or {}).get("actif")),
             "session": {"id": session.get("id", ""), "titre": session.get("titre") or ""},
+            # Ce que l'agent est en train de faire, tant qu'un tour tourne. Vide des qu'il
+            # est fini : « rien » est la reponse honnete, et une ligne vide vaut mieux
+            # qu'une vieille phrase qu'on croit fraiche.
+            "activite": activite,
             # Sur quoi cette conversation tourne EN CE MOMENT. Publie ici parce que c'est la
             # seule facon de le savoir sans ouvrir la conversation — et qu'on ouvrait la
             # conversation uniquement pour ca : « j'espere que je ne suis pas resté en

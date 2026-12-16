@@ -279,5 +279,12 @@ et `inactif` sous la main, et aucun des deux ne date un tour.
   `HH:MM:SS` fait pour être lu, et une question posée avant minuit s'y lirait dans le
   futur. Une durée se calcule sur un nombre.
 
+- **`activite` dit sur QUOI le tour travaille**, en clair : la cible du dernier outil
+  appelé, c'est-à-dire la phrase que `_cible()` fabrique déjà (la `description` du CLI
+  en premier). Elle est **bornée au tour courant** — on ne remonte pas l'historique
+  au-delà de `travail.t` — et **vide dès que le tour est fini**. Sans cette borne, un
+  superviseur afficherait pour toujours la dernière chose faite avant de s'endormir,
+  ce qui est exactement le défaut du titre de session qu'elle remplace côté tableau.
+
 Ce qui regarde une session de l'extérieur n'a que ce fichier. Un champ qu'on n'y publie
 pas devient un champ que quelqu'un d'autre reconstruit mal.
