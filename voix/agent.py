@@ -201,6 +201,21 @@ class Voix(Agent):
         # rien ne part tout seul par-dessus. C'est aussi ce qu'on a promis en affichant
         # « relis, puis Entree » — une promesse que la version precedente ne tenait pas.
         self._retenu_en_attente = False
+        # Les messages mis « a la suite » : ils partiront chacun dans un tour NEUF, a la fin
+        # du tour en cours.
+        #
+        # Pourquoi ils ne peuvent pas vivre dans la page. Un message envoye pendant qu'un
+        # tour tourne est injecte DANS ce tour par le SDK (`client.query` sur une session
+        # occupee, voir `Worker.envoyer`) : le journal recolle meme les deux demandes en
+        # « A / B ». La nouvelle tache est donc lue au milieu du plan de l'ancienne, son
+        # bilan parle des deux, et `_ajuster_effort` est saute parce qu'on etait deja
+        # occupe — une tache dure envoyee pendant une tache simple tourne en effort faible.
+        #
+        # La file corrige ca, et elle est ICI plutot que dans le navigateur pour une raison
+        # de telephone : l'ecran se verrouille pendant les vingt minutes que dure le tour.
+        # Une file en JavaScript mourrait avec l'onglet, et ni la voix, ni `POST /commande`,
+        # ni `/etat.json` ne la verraient.
+        self._file: list[dict] = []
         # Quand la parole a ete entendue pour la derniere fois. Sert a la veille : micro
         # ouvert, l'audio part en continu vers le nuage, donc un micro oublie ouvert coute
         # exactement comme un micro qu'on utilise.
@@ -627,6 +642,14 @@ class Voix(Agent):
                 # chiffre arrive, une seconde plus tard.
                 if self.quota:
                     asyncio.create_task(self._mesurer_quota())
+                # Le tour est fini : ce qui attendait « a la suite » part MAINTENANT, avant
+                # le bilan parle. Attendre la fin de la lecture ferait payer l'attente deux
+                # fois — une reponse de deux minutes repousserait d'autant la tache
+                # suivante — alors que le bilan precedent reste disponible et s'ecoute
+                # pendant que la suite travaille. C'est exactement ce qu'on demandait a
+                # cette file : lancer la suite sans le contexte de ce qui precede.
+                if self._file:
+                    await self.file_partir((getattr(charge, "textes", None) or [""])[-1])
                 if self._en_attente_de_fond(charge):
                     # Rien n'est perdu : la reponse ECRITE s'affiche en direct, par un autre
                     # chemin. Ce qu'on evite, c'est la deuxieme ECOUTE.
@@ -639,6 +662,12 @@ class Voix(Agent):
                     self._armer_la_delivrance()
                     continue
                 await self._lire(self._debrief(self._recoudre(charge)))
+                # `_debrief` vient de poser `_attend_reponse`. Une file encore pleine a donc
+                # maintenant sa vraie raison de ne pas etre partie, et c'est celle-la qu'il
+                # faut afficher : sans cette ligne, le bandeau garderait « en attente » sans
+                # jamais dire que c'est une question de Claude qui la retient.
+                if self._file:
+                    self._file_publier()
 
     # Combien de tours d'attente on avale avant de parler quand meme, et pendant combien
     # de temps. Les deux existent pour la meme raison : une tache de fond dont la
@@ -669,6 +698,123 @@ class Voix(Agent):
                 outils=journal_lignes(garde), jetons=getattr(garde, "jetons", None),
                 duree=getattr(garde, "duree_s", None))
         log.warning("bilan garde ecrit au journal a la fermeture")
+        return True
+
+    # --- la file : ce qui attend la fin du tour pour partir dans un tour NEUF ------------
+    # Combien on en garde. Au-dela, c'est qu'on n'a pas voulu une file mais un deversoir :
+    # dix taches qui partiront l'une apres l'autre sans qu'on relise la premiere.
+    FILE_MAX = 10
+
+    def _file_publier(self, blocage: str | None = None):
+        """Ce qui attend, pour la page ET pour qui regarde du dehors.
+
+        Un ETAT, pas un evenement : le telephone se verrouille, la page se recharge, et
+        elle doit retrouver sa file. Rejouee comme un simple evenement, chaque vieille
+        version de la file reviendrait s'empiler a la reconnexion.
+        """
+        self._voir("file",
+                   messages=[{"texte": m["texte"], "quand": m["quand"],
+                              "images": len(m["jointes"])} for m in self._file],
+                   total=len(self._file),
+                   blocage=self._file_blocage() if blocage is None else blocage)
+
+    def file_ajouter(self, texte: str, jointes: list[str] | None = None) -> bool:
+        """Mettre un message a la suite. Faux si la file est pleine."""
+        texte = (texte or "").strip()
+        if not texte or len(self._file) >= self.FILE_MAX:
+            return False
+        self._file.append({"texte": texte, "jointes": list(jointes or []),
+                           "quand": time.time()})
+        self._file_publier()
+        return True
+
+    def file_retirer(self, i: int) -> dict | None:
+        """Reprendre un message de la file — la page le remet dans la barre."""
+        if not 0 <= i < len(self._file):
+            return None
+        parti = self._file.pop(i)
+        self._file_publier()
+        return parti
+
+    def file_vider(self) -> int:
+        """Oublier ce qui attend. Appele au changement de conversation.
+
+        Un message mis a la suite l'a ete POUR une conversation : le laisser partir dans
+        celle d'a cote le poserait dans un contexte ou il ne veut rien dire — c'est-a-dire
+        exactement le defaut que la file corrige, par une autre porte.
+        """
+        combien, self._file = len(self._file), []
+        self._file_publier()
+        return combien
+
+    def _file_blocage(self, ecrit: str = "") -> str:
+        """Pourquoi la file ne peut pas partir maintenant, en clair. Vide si elle le peut.
+
+        Les deux premiers cas comptent plus que la file elle-meme : ils produiraient
+        exactement le degat qu'elle existe pour eviter.
+
+        - Une question en plan. Le message suivant serait lu comme SA reponse — c'est-a-dire
+          injecte dans un contexte qu'on voulait justement laisser tranquille, par l'autre
+          porte.
+        - Un mur de quota. Partir maintenant, c'est reprendre un 429 dans la seconde et
+          griller la reprise que la session avait deja programmee.
+        """
+        if not self._file:
+            return ""
+        # `ecrit` est la reponse qui vient de tomber. Elle est regardee ICI parce qu'a la
+        # fin d'un tour `_attend_reponse` n'est pas encore pose : c'est `_debrief` qui le
+        # pose, et il ne tourne qu'au moment de la lecture, apres coup.
+        if self._attend_reponse or (ecrit and question_en_plan.attend_une_reponse(ecrit)):
+            return "Claude attend ta réponse — la file part après"
+        if getattr(self.worker, "_mur_annonce", False):
+            return "fenêtre de quota pleine — la file part à la réouverture"
+        # Un tour qui tourne n'est PAS un blocage : c'est exactement ce que la file attend.
+        # Le dire comme tel ferait clignoter un avertissement pendant tout le tour.
+        return ""
+
+    async def file_partir(self, ecrit: str = "") -> bool:
+        """Lancer le premier message de la file, si rien ne s'y oppose.
+
+        Il repart par `generate_reply`, exactement comme s'il venait d'etre tape. C'est
+        deliberé : ce chemin-la porte les permissions, les ordres locaux, les photos
+        jointes, la ligne « toi », l'ajustement d'effort et le bilan parle. Un envoi direct
+        au worker aurait ete plus court de trois lignes et aurait derive du reste en six
+        mois — c'est deja ce qui etait arrive a l'ancienne version du texte tape.
+        """
+        if not self._file:
+            return False
+        empeche = self._file_blocage(ecrit)
+        if empeche or getattr(self.worker, "occupe", False):
+            # On le DIT : une file qui reste pleine sans un mot ressemble a une file cassee,
+            # et c'est le moment precis ou l'on attendait qu'elle parte.
+            if empeche:
+                self._file_publier(empeche)
+            return False
+        suivant = self._file.pop(0)
+        self._file_publier()
+        self._voir("ordre", texte="message mis à la suite — il part maintenant")
+        # Les photos qui l'accompagnaient ont ete mises de cote AVEC lui : le composeur a
+        # pu servir dix fois entre-temps. On les repose juste avant, c'est `_avec_jointes`
+        # qui les consomme.
+        if suivant["jointes"]:
+            self._jointes = list(suivant["jointes"])
+        self.marquer_tape()
+        # `self.sess` retombe sur `self.session`, qui LEVE hors activite. Ici on est
+        # justement hors de tout tour de parole — c'est la definition du moment ou la file
+        # part — et l'exception remonterait jusqu'a la pompe d'evenements, qu'elle tuerait.
+        try:
+            sess = self.sess
+        except Exception:
+            sess = None
+        if sess is None:
+            # On ne jette pas : la session revient, et un message perdu en silence est
+            # exactement ce que cette file devait empecher.
+            self._file.insert(0, suivant)
+            self._file_publier("session indisponible — garde ici, renvoie-le à la main")
+            log.warning("file : pas de session pour partir, %d message(s) gardes",
+                        len(self._file))
+            return False
+        sess.generate_reply(user_input=suivant["texte"], input_modality="text")
         return True
 
     def _armer_la_delivrance(self):
@@ -2168,6 +2314,14 @@ async def entrypoint(ctx: JobContext):
                     log.info("nouvelle conversation dans %s", neuve.fichier)
                     tableau.vider()
                     tableau.publier("vider")
+                    # Ce qui attendait « a la suite » appartenait a la conversation qu'on
+                    # quitte : le laisser partir ici le poserait dans un contexte ou il ne
+                    # veut rien dire.
+                    jetes = agent.file_vider()
+                    if jetes:
+                        tableau.publier("log", niveau="WARNING", source="file",
+                                        texte=f"{jetes} message(s) en attente oubliés avec "
+                                              "la conversation précédente")
                     tableau.publier("ordre", texte=dit + " Les précédentes restent reprenables.")
                     publier_conversations()
         elif nom == "conversations":
@@ -2194,6 +2348,13 @@ async def entrypoint(ctx: JobContext):
                     # l'avoir deja affichee, et il a raison, mais plus personne ne la voit.
                     rejoue["sid"] = ""
                     tableau.publier("vider")
+                    # Meme raison qu'a l'ouverture d'une conversation neuve : ce qui
+                    # attendait visait CELLE qu'on quitte.
+                    jetes = agent.file_vider()
+                    if jetes:
+                        tableau.publier("log", niveau="WARNING", source="file",
+                                        texte=f"{jetes} message(s) en attente oubliés avec "
+                                              "la conversation précédente")
                     tableau.publier("ordre", texte=dit)
                     # Le contexte de Claude est complet des la bascule ; c'est la PAGE qui
                     # restait vide. On relit donc ce que Claude Code a ecrit sur disque, comme
@@ -2236,6 +2397,30 @@ async def entrypoint(ctx: JobContext):
             # Un enonce vide ne traverse pas la session : on met la phrase que la photo dit
             # toute seule, et _avec_jointes se charge des chemins.
             propos = propos or "regarde cette image."
+            # « A la suite » : le message ne traverse PAS la session. Il attend la fin du
+            # tour en cours, puis repart par le meme chemin dans un tour neuf.
+            if donnees.get("suite"):
+                # Les photos partent avec lui, pas avec le message d'apres : le composeur
+                # peut servir dix fois entre-temps.
+                jointes, agent._jointes = agent._jointes, []
+                if not agent.file_ajouter(propos, jointes):
+                    # File pleine : on rend le texte a la barre plutot que de l'avaler. La
+                    # page a deja vide son champ sur l'accuse de reception, donc se taire
+                    # ici le perdrait pour de bon.
+                    agent._jointes = jointes
+                    tableau.publier("dictee", texte=propos, raison="file-pleine", auto=False)
+                    return
+                agent._retenu_en_attente = False
+                tableau.publier("dictee", texte="", raison="", auto=False)
+                agent._dictee_ouverte = False
+                agent._dit = ""
+                agent._tour_vocal = False
+                # Le tour s'est fini entre l'affichage du bouton et l'appui : rien ne
+                # viendra plus vider la file, puisque c'est la FIN d'un tour qui la vide.
+                # Sans cette ligne le message attendrait pour toujours, et l'oubli ne se
+                # verrait qu'au prochain envoi — c'est-a-dire trop tard.
+                await agent.file_partir()
+                return
             # llm_node publie la ligne « toi » pour tous les canaux ; on lui dit seulement
             # que celui-ci vient du clavier.
             agent.marquer_tape()
@@ -2250,6 +2435,20 @@ async def entrypoint(ctx: JobContext):
             agent._dit = ""
             agent._tour_vocal = False
             session.generate_reply(user_input=propos, input_modality="text")
+        elif nom == "file":
+            # Agir sur ce qui attend. Deux ordres seulement, parce qu'il n'y a que deux
+            # choses a vouloir : reprendre un message pour le corriger, ou le jeter. Le
+            # texte revient a la page, qui le remet dans la barre — elle l'a deja sous la
+            # main, mais le faire dire par l'agent garde UN seul detenteur de la file.
+            ordre = str(donnees.get("ordre") or "")
+            try:
+                i = int(donnees.get("i"))
+            except (TypeError, ValueError):
+                return
+            parti = agent.file_retirer(i)
+            if parti and ordre == "rendre":
+                agent._jointes = list(parti["jointes"])
+                tableau.publier("dictee", texte=parti["texte"], raison="file", auto=False)
         elif nom == "vocal":
             # Un enregistrement venu du micro d'un autre appareil, deja decode en PCM par le
             # serveur. Deux temps : le transcrire ici, puis le faire entrer dans la conversation

@@ -71,6 +71,12 @@ ETATS = frozenset({
     # sa reouverture ne doit pas avoir l'air arretee — c'est la seule chose qui distingue
     # « ca repart a 18 h 47 » de « c'est mort ».
     "attente_quota",
+    # Les messages mis « a la suite », qui partiront a la fin du tour. Un ETAT pour la
+    # raison qui a fait mettre cette file cote agent : le telephone se verrouille pendant
+    # les vingt minutes du tour, la page se recharge, et elle doit retrouver ce qui attend.
+    # Rejouee en simple evenement, chaque version successive de la file reviendrait
+    # s'empiler a la reconnexion — on verrait trois fois le meme message.
+    "file",
     # La dictee retenue : ce qui attend dans la barre. Un ETAT, parce qu'une seule compte —
     # la derniere — et qu'elle doit etre vide une fois consommee. Rejouee comme un simple
     # evenement, chaque vieille dictee de l'historique revenait remplir la barre a la
@@ -1064,6 +1070,22 @@ class Tableau:
                 # change pas de sens a minuit.
                 "quand": float((etat.get("attente_reponse") or {}).get("quand") or 0.0),
             },
+            # Ce qui attend la fin du tour pour partir tout seul. Publié ici pour la même
+            # raison que « question » : de l'extérieur, une conversation qui tient trois
+            # messages en attente ressemble trait pour trait à une conversation oisive, et
+            # un superviseur qui ferme les sessions inactives emporterait le travail qu'on
+            # venait justement de mettre à la suite.
+            "file": {
+                "n": int((etat.get("file") or {}).get("total") or 0),
+                # Le premier seulement : c'est le prochain à partir, donc le seul qui dise
+                # quelque chose d'utile à qui regarde de loin.
+                "texte": (((etat.get("file") or {}).get("messages") or [{}])[0]
+                          .get("texte") or "")[:200],
+                # Vide quand rien ne la retient. Non vide, c'est une file qui ne partira
+                # PAS toute seule — une question de Claude, un mur de quota — et c'est
+                # l'information qui manquerait le plus de l'extérieur.
+                "blocage": str((etat.get("file") or {}).get("blocage") or ""),
+            },
             # Le rendez-vous pris avec une fenêtre de quota pleine. Publié ici pour la
             # même raison que « question » : une conversation qui attend la réouverture de
             # sa fenêtre ne produit aucun événement pendant des heures, donc un superviseur
@@ -1925,6 +1947,29 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
    la parole en cours — mais la barre se vidait aussitôt et aucune ligne n'apparaissait avant
    plusieurs secondes : le texte semblait s'être évaporé. Le montrer en grisé dit les deux
    choses qui manquaient, qu'il existe encore et pourquoi il ne part pas tout de suite. */
+/* La file : ce qui partira tout seul a la fin du tour. Meme grammaire que « en vol » —
+   une pile de lignes, chacune avec ce qu'on peut en faire — parce que c'est la meme
+   question posee a l'ecran : « ce texte existe encore, et voila ou il en est ». */
+#file{align-self:stretch;display:flex;flex-direction:column;gap:6px;
+  background:var(--carte);border:1px solid var(--bord);border-left:2px solid var(--voix);
+  border-radius:10px;padding:9px 13px;font-size:12.5px;color:var(--faible);max-width:1100px}
+#file[hidden]{display:none}
+#file .f{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#file .quoi{flex:none;color:var(--voix);white-space:nowrap}
+/* 13 px, pas les 12,5 du bandeau voisin : c'est la TACHE qu'on vient de poser, et on la
+   relit pour decider si on la corrige ou si on la laisse partir. Le plancher du projet est
+   13 px pour ce qui se lit, et ici il se lit vraiment. */
+#file .dit{color:#9aa4b0;flex:1;min-width:0;font-size:13px;line-height:1.45;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* 34 px de haut, pas 24 : ce sont des cibles tactiles, et on les presse pour corriger une
+   phrase qu'on vient de dicter — c'est-a-dire en marchant. */
+#file button{background:transparent;color:var(--texte);border:1px solid var(--bord);
+  border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer;
+  min-height:34px}
+#file button:hover{border-color:var(--toi);color:#8fd6de}
+/* Ce qui RETIENT la file, quand quelque chose la retient. En orange et sur sa propre
+   ligne : c'est la seule chose a lire quand on se demande pourquoi rien ne part. */
+#file .bloque{color:var(--outil);flex:1 0 100%;line-height:1.4}
 #en-attente,#en-vol{align-self:stretch;
   display:flex;gap:9px;align-items:flex-start;background:var(--carte);
   border:1px solid var(--bord);border-left:2px solid var(--voix);border-radius:10px;
@@ -2348,6 +2393,46 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
   white-space:nowrap}
 #envoyer:not(:disabled):hover{border-color:var(--toi);color:#8fd6de}
 #envoyer:disabled{opacity:.3;cursor:default}
+/* Pendant un tour, le bouton principal ne dit plus « envoyer » mais « a la suite », et il
+   se colore : le geste n'a pas le meme effet, donc il n'a pas la meme tete. Un bouton qui
+   change d'action sans changer d'apparence est un piege. */
+#envoyer.suite{border-color:var(--voix);color:#8ee29b}
+/* Le geste secondaire. Plus petit et plus sobre que le principal — c'est tout ce qu'on lui
+   demande de dire : il existe, il n'est pas le defaut. */
+#maintenant{background:transparent;color:#7d8794;border:1px solid var(--bord);
+  min-height:38px;border-radius:999px;padding:8px 13px;font:inherit;font-size:12.5px;
+  cursor:pointer;white-space:nowrap}
+#maintenant:hover{border-color:var(--toi);color:#8fd6de}
+#maintenant[hidden]{display:none}
+
+/* --- vider la barre, revenir en arriere -------------------------------------------------
+   DANS le champ, pas dans la rangee du pouce. Mesure a 390 px : la rangee tient deja
+   joindre, lire, dicter et le bouton d'envoi, et elle gagne « maintenant » pendant un tour.
+   Trois ronds de plus la faisaient passer a une seconde ligne de boutons — c'est-a-dire une
+   barre de saisie sur trois lignes, sur l'ecran ou la conversation n'a deja que le cinquieme
+   de la hauteur. Poses en absolu dans le coin du champ, ils ne coutent RIEN a ce budget.
+   En haut et non au milieu : le champ grandit vers le bas quand on dicte, et une cible qui
+   descend avec le texte finit sous le pouce au moment ou l'on ne veut pas la toucher. */
+#composer{position:relative}
+.geste{position:absolute;top:5px;width:34px;height:40px;border-radius:9px;
+  background:transparent;border:0;padding:0;cursor:pointer;z-index:2;
+  display:flex;align-items:center;justify-content:center}
+.geste[hidden]{display:none}
+.geste svg{width:19px;height:19px;fill:none;stroke:#79838f;stroke-width:1.9;
+  stroke-linecap:round;stroke-linejoin:round}
+.geste:hover svg{stroke:#c3ccd6}
+/* DEUX EMPLACEMENTS FIXES, et c'est tout l'interet du montage. Ranger les boutons de
+   droite a gauche selon ceux qui sont visibles les ferait GLISSER sous le doigt : on touche
+   « revenir », la croix disparait, et le bouton suivant vient prendre la place qu'on vient
+   de toucher — le second appui tombe alors sur autre chose que le premier. Chacun garde
+   donc sa place, et deux se partagent la premiere parce qu'ils ne coexistent jamais :
+   la croix quand on ecrit, « revenir au brouillon » quand on remonte l'historique. */
+#vider-barre, #histo-suiv{right:8px}
+#histo-prec{right:46px}
+/* De la place pour eux : sans ca une longue phrase passe DESSOUS, et on lit la croix par
+   transparence au milieu de son propre texte. */
+#saisie.a-gestes{padding-right:48px}
+#saisie.a-gestes-2{padding-right:86px}
 .g-toi .tape{color:var(--faible);font-size:11px;margin-right:5px}
 /* ── La forme d'un message ────────────────────────────────────────────────────────────
    C'etait une grille a quatre colonnes fixes — heure, GENRE EN CAPITALES, pastille,
@@ -3278,6 +3363,8 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
       <span id="mot"></span><span class="points"><i>.</i><i>.</i><i>.</i></span>
     </div>
     <div id="en-attente" hidden></div>
+    <!-- Ce qui attend la fin du tour pour partir tout seul, dans un tour NEUF. -->
+    <div id="file" hidden></div>
     <div id="en-vol" hidden></div>
     <div id="note-barre" hidden></div>
     <div id="jointes" hidden></div>
@@ -3289,6 +3376,36 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     <textarea id="saisie" rows="1" class="une-ligne"
               placeholder="écrire au lieu de parler"
               aria-label="message à envoyer"></textarea>
+    <!-- Vider la barre, et revenir en arriere. Deux gestes qui n'existaient qu'au CLAVIER :
+         tout selectionner pour effacer, et les fleches haut/bas pour remonter l'historique
+         des messages envoyes. Un telephone n'a ni l'un ni l'autre — il fallait poser le
+         curseur dans le champ, selectionner a la main, effacer.
+
+         « Je ne veux pas appuyer dessus sans faire expres. » Deux choses s'en chargent, et
+         aucune n'est une confirmation. D'abord le PLACEMENT : dans le coin HAUT du champ,
+         pendant que le pouce vit en bas de l'ecran, sur le micro et sur « envoyer » — le
+         champ, on n'y monte que pour poser un curseur. Ensuite, et c'est la vraie
+         protection : la croix ne DETRUIT pas, elle range. Ce qu'elle efface part dans le
+         meme historique que la fleche remonte, donc une fausse manoeuvre se rattrape d'un
+         appui. Une confirmation, elle, couterait un geste a CHAQUE fois pour parer un
+         accident rare — et on finit par la valider sans la lire.
+
+         Aucun n'apparait pour rien : la croix avec du texte, « revenir » avec un
+         historique, « revenir au brouillon » une fois qu'on remonte. -->
+    <button id="vider-barre" type="button" class="geste" hidden
+            title="vider la barre — récupérable par la flèche">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    <button id="histo-prec" type="button" class="geste" hidden
+            title="remonter d'un message (flèche haut)">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10h9.2a5.8 5.8 0 0 1 0 11.6H8"/></svg>
+    </button>
+    <button id="histo-suiv" type="button" class="geste" hidden
+            title="redescendre d'un message (flèche bas)">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M15 14.5 19.5 10 15 5.5"/><path d="M19.5 10h-9.2a5.8 5.8 0 0 0 0 11.6H16"/></svg>
+    </button>
     <!-- Le micro du PC, et il n'a plus que ce bouton-ci : celui de l'en-tete a ete retire,
          il ne servait a rien. C'est au bas de la page que le regard est quand on dicte — le
          texte s'y ecrit, et la relecture s'y fait. A gauche, parce que depuis un telephone on
@@ -3349,6 +3466,18 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
           <rect x="9.2" y="3" width="5.6" height="10.4" rx="2.8"/>
           <path d="M5.8 11.4a6.2 6.2 0 0 0 12.4 0"/><path d="M12 17.6V21"/></svg>
       </button>
+      <!-- Piloter le tour en cours : le comportement d'AVANT cette version, devenu le
+           geste secondaire. Il n'apparait que pendant un tour, parce que c'est le seul
+           moment ou il veut dire quelque chose de different d'« envoyer ».
+
+           Pourquoi le defaut a change de camp. Un message envoye pendant qu'un tour tourne
+           est injecte DANS ce tour par le SDK : la nouvelle tache est lue au milieu du plan
+           de l'ancienne, le bilan parle des deux, et l'effort n'est pas reajuste. C'est
+           parfois exactement ce qu'on veut — « non, pas ce fichier », « ajoute les tests » —
+           mais c'est rarement ce qu'on veut, et ca ne se voyait nulle part. Le geste sur
+           est donc celui qui tombe sous le pouce, et l'autre reste a cote de lui. -->
+      <button id="maintenant" type="button" hidden
+              title="injecter dans le tour en cours, au lieu d'attendre sa fin">maintenant</button>
       <button id="envoyer" type="submit" disabled>envoyer</button>
     </div>
   </form>
@@ -5176,6 +5305,37 @@ function majEnAttente() {
   z.hidden = false;
 }
 
+// Ce qui attend la fin du tour pour partir dans un tour NEUF.
+//
+// La file vit dans l'agent, pas ici : le téléphone se verrouille pendant un tour de vingt
+// minutes, et une file en JavaScript partirait avec l'onglet. La page n'en est que le
+// miroir — elle l'affiche, et offre les deux seules sorties qui manquent au clavier :
+// récupérer le texte dans la barre pour le corriger, ou le jeter.
+let file = [], fileBlocage = "";
+function majFile() {
+  const z = document.getElementById("file");
+  if (!z) return;
+  if (!file.length) { z.hidden = true; z.innerHTML = ""; return; }
+  const lignes = file.map((m, i) => {
+    const img = m.images ? ` · ${m.images} image${m.images > 1 ? "s" : ""}` : "";
+    const rang = file.length > 1 ? ` ${i + 1}/${file.length}` : "";
+    return `<div class="f"><span class="quoi">⏭ à la suite${rang}${img}</span>`
+      + `<span class="dit">${ech(m.texte || "")}</span>`
+      + `<button type="button" data-i="${i}" data-ordre="rendre">corriger</button>`
+      + `<button type="button" data-i="${i}" data-ordre="jeter">jeter</button></div>`;
+  });
+  // Le blocage se DIT. Sans lui, une file qui ne part pas — Claude attend une réponse, ou
+  // le quota est plein — ressemble à une panne, et on renvoie le message à la main : c'est
+  // exactement le pilotage qu'on voulait éviter.
+  if (fileBlocage) lignes.push(`<div class="bloque">⏸ ${ech(fileBlocage)}</div>`);
+  z.innerHTML = lignes.join("");
+  z.hidden = false;
+  for (const b of z.querySelectorAll("[data-ordre]")) {
+    b.onclick = () => envoyerCmd({ cmd: "file", ordre: b.getAttribute("data-ordre"),
+                                   i: Number(b.getAttribute("data-i")) });
+  }
+}
+
 let tempsNote = null;
 // Suit l'état de la barre pour n'envoyer le signal qu'AU CHANGEMENT : une commande par frappe
 // de touche noierait le journal et la liaison.
@@ -5344,6 +5504,7 @@ majMicro();
 // message que l'agent n'a jamais reçu.
 const champ = document.getElementById("saisie");
 const btnEnvoyer = document.getElementById("envoyer");
+const btnMaintenant = document.getElementById("maintenant");
 const composer = document.getElementById("composer");
 
 // Combien d'images sont pretes a partir. Tenu a jour par majJointes(), plus bas.
@@ -5353,13 +5514,76 @@ function majEnvoyer() {
   // non : deux chemins pour la même intention, avec deux comportements différents — le clavier
   // mettait en file, le bouton refusait. Un bouton grisé alors que la touche marche est un
   // mensonge sur ce qui est possible.
-  btnEnvoyer.disabled = champ.value.trim().length === 0 && imagesPretes === 0;
+  const vide = champ.value.trim().length === 0 && imagesPretes === 0;
+  btnEnvoyer.disabled = vide;
+  // Pendant un tour, le bouton principal ne fait plus la même chose — et il le dit.
+  //
+  // Envoyer pendant qu'un tour tourne n'ouvre pas un nouveau tour : le SDK injecte le texte
+  // DANS celui qui travaille. La tâche suivante est donc lue au milieu du plan de la
+  // précédente, le bilan parle des deux, et l'effort n'est pas réajusté. C'est utile pour
+  // corriger le tir — « non, pas ce fichier » — et c'est rarement ce qu'on veut quand on
+  // ajoute une tâche. Le geste sûr prend donc la place du pouce, l'autre se range à côté.
+  const occupe = debutTravail != null;
+  btnEnvoyer.textContent = occupe ? "à la suite" : "envoyer";
+  btnEnvoyer.classList.toggle("suite", occupe);
+  if (btnMaintenant) btnMaintenant.hidden = !occupe || vide;
   // L'attente se voit, sans empêcher le geste : le message sera mis en file.
   const horsLigne = !socket || socket.readyState !== WebSocket.OPEN;
   btnEnvoyer.classList.toggle("attente", horsLigne && !btnEnvoyer.disabled);
   btnEnvoyer.title = horsLigne
     ? "hors ligne — le message sera envoyé à la reconnexion"
-    : "envoyer (Entrée)";
+    : occupe
+      ? "garder pour la fin du tour, puis partir seul dans un tour neuf (Entrée)"
+      : "envoyer (Entrée)";
+  majGestes();
+}
+
+// --- vider la barre, et revenir en arrière -----------------------------------------------
+// Trois boutons dans le coin du champ, dont deux au plus à la fois. Ils rendent au DOIGT
+// deux gestes qui n'existaient qu'au clavier : effacer tout (ctrl+A, suppr) et remonter
+// l'historique des messages envoyés (flèches haut/bas). Sur un téléphone il fallait poser
+// le curseur, sélectionner à la main, effacer — pour la chose qu'on fait le plus souvent
+// après une dictée ratée.
+//
+// Et la croix ne détruit rien : `viderBarre` dépose ce qu'elle efface dans le MÊME
+// historique que la flèche remonte. C'est pour ça qu'elle ne demande pas confirmation —
+// une confirmation coûterait un geste à chaque fois pour parer un accident rare, là où
+// l'annulation ne coûte rien tant qu'on ne s'est pas trompé.
+function majGestes() {
+  const bVider = document.getElementById("vider-barre");
+  const bPrec = document.getElementById("histo-prec");
+  const bSuiv = document.getElementById("histo-suiv");
+  if (!bVider || !bPrec || !bSuiv) return;
+  let dispoPrec = false, navigue = false;
+  try {
+    // `histo` est déclaré plus bas avec `let` : appelée pendant l'initialisation, cette
+    // fonction tomberait sur sa zone morte. Rien à montrer à ce moment-là de toute façon.
+    dispoPrec = histo.length > 0 && histoPos + 1 < histo.length;
+    navigue = histoPos >= 0;
+  } catch (_) {}
+  // La croix et « revenir au brouillon » se partagent le même emplacement : ils ne peuvent
+  // pas coexister. Tant qu'on remonte l'historique, vider n'a aucun sens — le brouillon est
+  // déjà en sécurité — et ce qu'on veut à cet endroit, c'est en redescendre.
+  bVider.hidden = champ.value.length === 0 || navigue;
+  bSuiv.hidden = !navigue;
+  bPrec.hidden = !dispoPrec;
+  champ.classList.toggle("a-gestes", bVider.hidden !== bSuiv.hidden && bPrec.hidden);
+  champ.classList.toggle("a-gestes-2", !bPrec.hidden);
+}
+
+function viderBarre() {
+  if (!champ.value) return;
+  // Ranger AVANT d'effacer : c'est toute la différence entre un bouton qu'on ose toucher
+  // et un bouton qu'on redoute.
+  histoAjouter(champ.value.trim());
+  champ.value = "";
+  barreVide = true;
+  // Le même signal que la barre vidée à la main, et il compte : sans lui l'agent croit
+  // qu'un texte attend encore une relecture et retient TOUT indéfiniment.
+  envoyerCmd({ cmd: "barre_vide" });
+  fermerDictee(null);
+  majEnvoyer();
+  ajusterHauteur();
 }
 // --- la dictée s'écrit dans la barre ----------------------------------------------------
 // Le principe qui évite tous les conflits : on retient le contenu du champ au DÉBUT de
@@ -5641,6 +5865,22 @@ champ.addEventListener("keydown", ev => {
   champ.blur();
 });
 
+// Les trois gestes du coin, au doigt. `onmousedown` sur la croix et les flèches ferait
+// perdre le focus du champ avant le clic sur un téléphone ; on reste sur `click`, et on
+// rend le focus après coup pour que le clavier ne se referme pas sous la main.
+for (const [id, faire] of [["vider-barre", () => viderBarre()],
+                           ["histo-prec", () => histoAller(+1)],
+                           ["histo-suiv", () => histoAller(-1)]]) {
+  const b = document.getElementById(id);
+  if (!b) continue;
+  b.addEventListener("click", ev => {
+    ev.preventDefault();
+    faire();
+    majGestes();
+  });
+}
+majGestes();
+
 // --- images jointes ----------------------------------------------------------------------
 // Ce qui part n'est pas l'image mais son CHEMIN sur la machine : Claude Code sait lire une
 // image a partir d'un chemin, et le flux d'evenements reste du texte.
@@ -5751,8 +5991,12 @@ champFichier.onchange = () => {
   champFichier.value = "";   // sans ca, choisir deux fois la meme photo ne declenche rien
 };
 
-composer.onsubmit = ev => {
+// Le second argument décide du chemin : `true` met à la suite, `false` injecte dans le tour
+// en cours. Non précisé — c'est le cas du submit du navigateur et des deux appels synthétiques
+// plus bas — il suit l'état du tour, comme le bouton l'annonce.
+composer.onsubmit = (ev, suite) => {
   ev.preventDefault();
+  const aLaSuite = suite === undefined ? debutTravail != null : !!suite;
   const prets = jointes.filter(j => j.chemin).length;
   const texte = champ.value.trim();
   // Une photo seule est un message : sans phrase, c'est « regarde ca », et l'agent met les
@@ -5789,7 +6033,7 @@ composer.onsubmit = ev => {
   const jeton = nouveauJeton();
   enVol.push({ texte, quand: Date.now(), jeton });
   majEnVol();
-  const parti = envoyerCmd({ cmd: "texte", texte, jeton });
+  const parti = envoyerCmd({ cmd: "texte", texte, jeton, suite: aLaSuite });
   // Une lecture est en cours : le message part mais ne sera traité qu'après. On le garde
   // visible en grisé plutôt que de laisser un vide de plusieurs secondes.
   if (parti && lectureEnCours) {
@@ -5809,6 +6053,11 @@ composer.onsubmit = ev => {
   suivre = true;
   window.scrollTo(0, document.body.scrollHeight);
 };
+
+// « maintenant » force l'ancien comportement : le texte entre DANS le tour qui travaille.
+// C'est le geste du pilotage — « non, pas ce fichier », « ajoute les tests » — et il reste
+// à portée, en plus petit, parce qu'il est le plus rare des deux.
+if (btnMaintenant) btnMaintenant.onclick = () => composer.onsubmit({ preventDefault() {} }, false);
 
 // --- répondre à une question en la touchant ----------------------------------------------
 // Une question d'AskUserQuestion arrive avec ses options et, pour chacune, ce qu'elle
@@ -6044,6 +6293,9 @@ function recevoir(e, etat = false) {
       // avant le tour suivant, et le bouton lisait donc la derniere reponse de celle qu'on
       // venait de quitter.
       deposerLecture();
+      // L'agent vide sa file en changeant de conversation — il le republie, mais le bandeau
+      // ne doit pas survivre une seconde de plus à la conversation qui le portait.
+      file = []; fileBlocage = ""; majFile();
       idReponse = null; texteReponse = "";
       lignesVoix.clear();
       majCompteurs();
@@ -6169,6 +6421,12 @@ function recevoir(e, etat = false) {
       if (microBas) microBas.classList.remove("attente");  // le serveur a repondu
       majMicro();
     }
+    if (e.genre === "file") {
+      file = e.messages || [];
+      fileBlocage = e.blocage || "";
+      majFile();
+      return;
+    }
     if (e.genre === "travail") {
       // Un tour qui s'ouvre repart a zero : le compteur du tour precedent n'a plus cours, et
       // « reçu » doit redevenir faux, sinon le tour suivant naitrait deja confirme.
@@ -6184,6 +6442,9 @@ function recevoir(e, etat = false) {
       debutTravail = e.actif ? Date.now() : null;
       if (e.actif && !minuteur) minuteur = setInterval(majTravail, 1000);
       majTravail();
+      // Le bouton d'envoi change de sens avec l'état du tour : sans cet appel il garderait
+      // « à la suite » après la fin du tour, et mettrait en file ce qui pouvait partir.
+      majEnvoyer();
       return;
     }
     if (e.genre === "partiel") {

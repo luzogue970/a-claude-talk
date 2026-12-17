@@ -5181,6 +5181,161 @@ function testerJointesVues() {
   flux.innerHTML = '';
 }
 
+
+// ---- « a la suite » : le bouton change de sens avec l'etat du tour ----------------------
+//
+// Envoyer pendant qu'un tour travaille n'ouvrait pas un second tour : le SDK injecte le
+// texte DANS celui qui tourne. La tache suivante etait lue au milieu du plan de l'ancienne,
+// le bilan parlait des deux, et l'effort n'etait pas reajuste. Rien ne le disait a l'ecran.
+function testerALaSuite() {
+  titre('a la suite : le bouton dit ce qu il va faire, et la file se voit');
+  const btn = document.getElementById('envoyer');
+  const maintenant = document.getElementById('maintenant');
+  const bande = document.getElementById('file');
+  sockets.length = 0; envoyes.length = 0; brancher(); ouvrirSock();
+
+  // Au repos, rien n'a change : c'est la moitie du contrat. Un bouton qui dirait « a la
+  // suite » hors tour mettrait en file ce qui pouvait partir tout de suite.
+  emettre({ genre: 'travail', actif: false });
+  champ.value = 'range les imports';
+  majEnvoyer();
+  dire(btn.textContent === 'envoyer', 'hors tour, le bouton dit « envoyer » (' + btn.textContent + ')');
+  dire(maintenant.hidden === true, 'et « maintenant » n a aucune raison d etre la');
+
+  envoyes.length = 0;
+  composer.onsubmit({ preventDefault() {} });
+  const direct = envoyes.find(o => o.cmd === 'texte');
+  dire(!!direct && direct.suite === false,
+       'ce qui part hors tour part dans un tour neuf de toute facon, sans passer par la file');
+
+  // Un tour s ouvre. Le bouton change de sens, et le DIT.
+  emettre({ genre: 'travail', actif: true });
+  champ.value = 'maintenant passe au panneau des quotas';
+  majEnvoyer();
+  dire(btn.textContent === 'a la suite' || btn.textContent === 'à la suite',
+       'pendant un tour, le bouton dit « a la suite » (' + btn.textContent + ')');
+  dire(/fin du tour/.test(btn.title || ''),
+       'et son infobulle dit ce que ca veut dire : ' + btn.title);
+  dire(maintenant.hidden === false,
+       'l autre geste reste a portee, en plus petit : parfois on VEUT piloter le tour');
+
+  envoyes.length = 0;
+  composer.onsubmit({ preventDefault() {} });
+  const mis = envoyes.find(o => o.cmd === 'texte');
+  dire(!!mis && mis.suite === true, 'le geste du pouce met a la suite');
+  dire(champ.value === '', 'et la barre se vide, comme pour un envoi ordinaire');
+
+  // « maintenant » force l ancien comportement. Le meme chemin, un seul drapeau differe :
+  // deux routes separees auraient derive l une de l autre en six mois.
+  champ.value = 'non, pas ce fichier';
+  envoyes.length = 0;
+  maintenant.onclick();
+  const force = envoyes.find(o => o.cmd === 'texte');
+  dire(!!force && force.suite === false,
+       '« maintenant » injecte dans le tour en cours, explicitement');
+
+  // La file est un ETAT : la page la recoit, elle ne la fabrique pas. Le telephone se
+  // verrouille pendant les vingt minutes du tour.
+  emettre({ genre: 'file', total: 2, blocage: '',
+            messages: [{ texte: 'reprends le bug du micro', images: 0 },
+                       { texte: 'puis range les imports', images: 2 }] });
+  dire(bande.hidden === false, 'ce qui attend se voit');
+  dire(/reprends le bug du micro/.test(bande.innerHTML),
+       'avec son texte, pas seulement un compte');
+  dire(/2 images/.test(bande.innerHTML), 'et les photos qui partiront avec');
+  dire((bande.innerHTML.match(/data-ordre="rendre"/g) || []).length === 2
+       && (bande.innerHTML.match(/data-ordre="jeter"/g) || []).length === 2,
+       'chaque message a ses deux sorties : le reprendre pour le corriger, ou le jeter');
+
+  envoyes.length = 0;
+  bande.querySelectorAll('[data-ordre="jeter"]')[1].onclick();
+  const jete = envoyes.find(o => o.cmd === 'file');
+  dire(!!jete && jete.ordre === 'jeter' && jete.i === 1,
+       'jeter vise le bon rang — c est l agent qui tient la file, pas la page');
+
+  // Le blocage se DIT. Une file qui reste pleine sans un mot ressemble a une panne, et on
+  // renvoie le message a la main : exactement le pilotage qu on voulait eviter.
+  emettre({ genre: 'file', total: 1, blocage: 'Claude attend ta reponse — la file part apres',
+            messages: [{ texte: 'x', images: 0 }] });
+  dire(/attend ta reponse/.test(bande.innerHTML),
+       'et quand elle ne part pas, on sait pourquoi');
+
+  emettre({ genre: 'file', total: 0, blocage: '', messages: [] });
+  dire(bande.hidden === true, 'vide, le bandeau disparait');
+
+  // Fin du tour : le bouton redevient ce qu il etait. Sans ca il garderait « a la suite »
+  // et mettrait en file ce qui pouvait partir.
+  champ.value = 'quelque chose';
+  emettre({ genre: 'travail', actif: false });
+  dire(btn.textContent === 'envoyer', 'le tour fini, le bouton redevient « envoyer »');
+  dire(maintenant.hidden === true, 'et « maintenant » s en va avec lui');
+  champ.value = '';
+}
+
+
+// ---- la croix et les fleches : deux gestes qui n existaient qu au clavier ----------------
+function testerGestesBarre() {
+  titre('vider la barre, et revenir en arriere, au DOIGT');
+  const croix = document.getElementById('vider-barre');
+  const prec = document.getElementById('histo-prec');
+  const suiv = document.getElementById('histo-suiv');
+  sockets.length = 0; envoyes.length = 0; brancher(); ouvrirSock();
+  localStorage.removeItem(HISTO_CLE);
+  histo.length = 0; histoPos = -1;
+  emettre({ genre: 'travail', actif: false });
+
+  champ.value = '';
+  majEnvoyer();
+  dire(croix.hidden === true, 'rien dans la barre : pas de croix');
+  dire(prec.hidden === true, 'aucun historique : pas de fleche non plus');
+
+  champ.value = 'une premiere phrase dictee de travers';
+  majEnvoyer();
+  dire(croix.hidden === false, 'des qu il y a du texte, la croix est la');
+  dire(champ.classList.contains('a-gestes') || champ.classList.contains('a-gestes-2'),
+       'et le champ lui fait de la place : sans ca le texte passerait DESSOUS');
+
+  // LE point du geste : la croix ne detruit pas, elle range. C est ce qui rend l absence
+  // de confirmation defendable — une fausse manoeuvre se rattrape d un appui.
+  croix._declenche('click', { preventDefault() {} });
+  dire(champ.value === '', 'un appui vide toute la barre');
+  dire(histo[0] === 'une premiere phrase dictee de travers',
+       'mais le texte est RANGE dans l historique, pas detruit');
+  dire(envoyes.some(o => o.cmd === 'barre_vide'),
+       'et l agent l apprend, sinon il croit qu un texte attend encore une relecture');
+  dire(croix.hidden === true, 'la croix s en va avec le texte');
+  dire(prec.hidden === false, 'et la fleche de retour apparait : il y a maintenant ou revenir');
+
+  prec._declenche('click', { preventDefault() {} });
+  dire(champ.value === 'une premiere phrase dictee de travers',
+       'un appui sur la fleche recupere tout ce qu on venait d effacer');
+  dire(suiv.hidden === false, 'en remontant, on peut aussi redescendre');
+  dire(croix.hidden === true,
+       'la croix cede sa place a « revenir au brouillon » : les deux ne coexistent jamais, '
+       + 'sinon un bouton glisserait sous le doigt entre deux appuis');
+
+  suiv._declenche('click', { preventDefault() {} });
+  dire(champ.value === '', 'et on redescend au brouillon qu on avait laisse');
+
+  // Plusieurs messages, c est la demande telle qu elle a ete faite : « conserver un
+  // historique de plusieurs messages envoyes ».
+  histo.length = 0; histoPos = -1;
+  champ.value = 'un'; composer.onsubmit({ preventDefault() {} });
+  champ.value = 'deux'; composer.onsubmit({ preventDefault() {} });
+  champ.value = 'trois'; composer.onsubmit({ preventDefault() {} });
+  champ.value = ''; majEnvoyer();
+  prec._declenche('click', { preventDefault() {} });
+  dire(champ.value === 'trois', 'un appui remonte au dernier message envoye');
+  prec._declenche('click', { preventDefault() {} });
+  prec._declenche('click', { preventDefault() {} });
+  dire(champ.value === 'un', 'trois appuis remontent trois messages');
+  dire(prec.hidden === true, 'arrive au bout, la fleche disparait plutot que de ne rien faire');
+  suiv._declenche('click', { preventDefault() {} });
+  dire(champ.value === 'deux', 'et l autre fleche redescend');
+  champ.value = ''; histoPos = -1; majEnvoyer();
+}
+
+
     testerLecture()
       .then(testerEcouteHistorique)
       .then(testerRelaisVocal)
@@ -5199,6 +5354,8 @@ function testerJointesVues() {
       .then(testerPropositions)
       .then(testerCopie)
       .then(testerJointesVues)
+      .then(testerALaSuite)
+      .then(testerGestesBarre)
       .then(testerVersionEnService)
       .catch(e => { console.error('  ECHEC asynchrone : ' + (e && e.stack || e)); ok = false; })
       .then(() => {

@@ -244,6 +244,91 @@ setTimeout(async () => {
     }
   }
 
+  // --- « a la suite » : le bandeau de la file, et les trois gestes du champ ------------
+  //
+  // Un panneau qui ne s'ouvre qu'au doigt ne se mesure dans aucune page au repos : il faut
+  // l'OUVRIR ici, rempli d'un contenu long, sinon l'assertion passe sur un bandeau vide et
+  // ne protege rien. Et c'est a 390 px que ca se joue : la rangee du pouce tenait deja
+  // quatre ronds et « envoyer », elle gagne « maintenant » pendant un tour.
+  {
+    const bd = document.getElementById("file");
+    const barre = document.getElementById("saisie-barre");
+    const saisie = document.getElementById("saisie");
+    const r = e => { const b = e.getBoundingClientRect();
+      return { t: Math.round(b.top), b: Math.round(b.bottom), l: Math.round(b.left),
+               d: Math.round(b.right), w: Math.round(b.width), h: Math.round(b.height) }; };
+    if (bd && typeof majFile === "function") {
+      file = [{ texte: "reprends le panneau des quotas : a 390 px la ligne du pourcentage "
+                     + "passe sous la pastille et on ne lit plus ni l'un ni l'autre",
+                quand: Date.now() / 1000, images: 2 },
+               { texte: "puis range les imports de tableau.py", quand: Date.now() / 1000,
+                 images: 0 }];
+      fileBlocage = "Claude attend ta reponse — la file part apres";
+      majFile();
+      await poser();
+      const q = bd.querySelector(".quoi");
+      const dit = bd.querySelector(".dit");
+      const bl = bd.querySelector(".bloque");
+      const bt = [...bd.querySelectorAll("button")].map(b => r(b));
+      releve.file = {
+        boite: r(bd), barre: r(barre),
+        quoi: q ? { police: cs(q).fontSize, w: Math.round(q.getBoundingClientRect().width) } : null,
+        dit: dit ? { police: cs(dit).fontSize, w: Math.round(dit.getBoundingClientRect().width),
+                     h: Math.round(dit.getBoundingClientRect().height),
+                     ligne: cs(dit).lineHeight } : null,
+        bloque: bl ? { police: cs(bl).fontSize, texte: (bl.textContent || "").trim() } : null,
+        boutons: bt,
+      };
+      file = []; fileBlocage = ""; majFile();
+      await poser();
+    }
+    // Les trois gestes, visibles de force : ils vivent dans le coin du champ et ne doivent
+    // ni se superposer, ni sortir, ni passer SOUS le texte qu'on ecrit.
+    if (saisie) {
+      saisie.value = "un texte assez long pour remplir la premiere ligne du champ et "
+        + "venir buter contre le coin ou vivent les trois boutons";
+      const g = {};
+      for (const id of ["vider-barre", "histo-prec", "histo-suiv"]) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.hidden = false;
+        g[id] = r(el);
+      }
+      saisie.classList.add("a-gestes-2");
+      await poser();
+      for (const id of Object.keys(g)) g[id] = r(document.getElementById(id));
+      const rs = saisie.getBoundingClientRect();
+      releve.gestes = { boutons: g, champ: r(saisie),
+                        padD: cs(saisie).paddingRight,
+                        texteD: Math.round(rs.right - parseFloat(cs(saisie).paddingRight)) };
+      for (const id of Object.keys(g)) document.getElementById(id).hidden = true;
+      saisie.classList.remove("a-gestes-2");
+      saisie.value = "";
+    }
+    // La rangee du pouce PENDANT un tour : « maintenant » s'ajoute a tout le reste. Si elle
+    // passe a une seconde ligne de boutons, la barre de saisie occupe trois lignes sur un
+    // ecran ou la conversation n'a deja que le cinquieme de la hauteur.
+    const dep = document.getElementById("depart");
+    const mnt = document.getElementById("maintenant");
+    if (dep && mnt) {
+      for (const id of ["lire-ici", "dicter-ici"]) {
+        const e = document.getElementById(id);
+        if (e) e.hidden = false;
+      }
+      document.getElementById("envoyer").disabled = false;
+      await poser();
+      const sans = r(barre);
+      mnt.hidden = false;
+      await poser();
+      releve.pouce = {
+        sansMaintenant: sans, avecMaintenant: r(barre), rangee: r(dep),
+        boutons: [...dep.children].filter(b => !b.hidden).map(b => (
+          { id: b.id, ...r(b) })),
+      };
+      mnt.hidden = true;
+    }
+  }
+
   releve.deborde = {
     page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     corps: document.body.scrollWidth - document.body.clientWidth,
@@ -1448,6 +1533,81 @@ if (rt.reglages) {
        `sur téléphone : le sélecteur du modèle reste attrapable (${rt.reglages.boiteM.h} px)`);
   dire(rt.reglages.pxM >= 12,
        `sur téléphone : et son texte se lit (${rt.reglages.pxM} px)`);
+}
+
+// --- « a la suite » : le bandeau, les gestes du champ, et la rangee du pouce --------------
+//
+// Mesure a 390 px, panneau OUVERT et rempli : un bandeau mesure vide ne protege rien. C'est
+// la lecon du 30 novembre 2026 — la ligne question du panneau des choses en attente portait
+// la classe `q`, deja prise par la pastille de quota et son `white-space:nowrap`. Le texte
+// tombait a 70 px de large sur 13 lignes pendant que la ligne voisine en faisait 404. Rien
+// ne debordait, rien ne levait d'erreur : c'etait juste illisible.
+for (const [ou, x] of [["large", r.file], ["téléphone", rt.file]]) {
+  if (!x) continue;
+  dire(x.boite.w <= x.barre.w + 2,
+       `${ou} : le bandeau de la file prend la largeur de la barre, pas celle de son `
+       + `contenu (${x.boite.w} px pour ${x.barre.w})`);
+  dire(x.dit && parseFloat(x.dit.police) >= 13,
+       `${ou} : le texte de ce qui attend se lit (${x.dit && x.dit.police})`);
+  dire(x.quoi && parseFloat(x.quoi.police) >= 11,
+       `${ou} : et son etiquette aussi (${x.quoi && x.quoi.police})`);
+  // Le piege exact de la classe `q` : un texte etrangle tient sur quinze lignes sans rien
+  // faire deborder. On compte donc les LIGNES, pas la largeur.
+  const lignes = x.dit ? Math.round(x.dit.h / (parseFloat(x.dit.ligne) || 18)) : 0;
+  dire(lignes > 0 && lignes <= 3,
+       `${ou} : et il tient en ${lignes} ligne(s), pas en colonne etranglee `
+       + `(${x.dit && x.dit.w} px de large)`);
+  dire(x.boutons.length === 4,
+       `${ou} : chaque message garde ses deux sorties (${x.boutons.length} boutons)`);
+  dire(x.boutons.every(b => b.h >= 34),
+       `${ou} : qui s attrapent au doigt (${x.boutons.map(b => b.h).join(", ")} px)`);
+  dire(x.boutons.every(b => b.d <= x.barre.d + 2),
+       `${ou} : sans sortir de la barre`);
+  dire(x.bloque && /attend ta reponse/.test(x.bloque.texte),
+       `${ou} : la raison du blocage est ecrite en toutes lettres`);
+}
+
+for (const [ou, x] of [["large", r.gestes], ["téléphone", rt.gestes]]) {
+  if (!x) continue;
+  const b = Object.entries(x.boutons);
+  dire(b.length === 3, `${ou} : les trois gestes du champ sont la (${b.length})`);
+  dire(b.every(([, g]) => g.h >= 40),
+       `${ou} : chacun fait au moins 40 px de haut (${b.map(([, g]) => g.h).join(", ")})`);
+  dire(b.every(([, g]) => g.d <= x.champ.d + 1 && g.l >= x.champ.l),
+       `${ou} : et aucun ne sort du champ`);
+  // Le vrai danger du placement en absolu : deux boutons au MEME endroit. Ils sont tous
+  // ancres au meme bord, et seule la paire croix / « revenir au brouillon » a le droit de
+  // se superposer — justement parce qu'elle ne s'affiche jamais ensemble.
+  const croix = x.boutons["vider-barre"], suiv = x.boutons["histo-suiv"],
+        prec = x.boutons["histo-prec"];
+  dire(croix && suiv && croix.l === suiv.l,
+       `${ou} : la croix et « revenir au brouillon » partagent un emplacement fixe `
+       + `(${croix && croix.l} / ${suiv && suiv.l}) — sans ca un bouton glisserait sous le doigt`);
+  dire(prec && croix && prec.d <= croix.l,
+       `${ou} : « remonter » a le sien, sans recouvrement (${prec && prec.d} ≤ ${croix && croix.l})`);
+  // Et le texte ne passe pas DESSOUS : c'est la raison d'etre du rembourrage.
+  dire(x.texteD <= (prec ? prec.l : x.champ.d) + 1,
+       `${ou} : le texte s arrete avant eux (${x.texteD} ≤ ${prec && prec.l})`);
+}
+
+if (rt.pouce) {
+  // 390 px : la rangee tenait deja joindre, lire, dicter et « envoyer ». Trois boutons de
+  // plus l'auraient fait passer a une seconde ligne — c'est-a-dire une barre de saisie sur
+  // trois lignes, sur l'ecran ou la conversation n'a que le cinquieme de la hauteur. D'ou
+  // les gestes poses EN ABSOLU dans le coin du champ : ils ne coutent rien a ce budget.
+  dire(rt.pouce.avecMaintenant.h <= rt.pouce.sansMaintenant.h,
+       `sur téléphone : « maintenant » ne fait pas grandir la barre `
+       + `(${rt.pouce.sansMaintenant.h} → ${rt.pouce.avecMaintenant.h} px)`);
+  // Les CENTRES, pas les bords hauts : la rangee centre verticalement des boutons de
+  // hauteurs differentes, donc des `top` qui different de quelques pixels ne disent rien.
+  // Un retour a la ligne, lui, les ecarte d'une hauteur de bouton entiere.
+  const centres = rt.pouce.boutons.map(b => (b.t + b.b) / 2);
+  dire(Math.max(...centres) - Math.min(...centres) < 10,
+       `sur téléphone : la rangee du pouce reste sur UNE ligne, « maintenant » compris `
+       + `(${rt.pouce.boutons.map(b => b.id + ":" + Math.round((b.t + b.b) / 2)).join(" ")})`);
+  const mnt = rt.pouce.boutons.find(b => b.id === "maintenant");
+  dire(mnt && mnt.h >= 36,
+       `sur téléphone : et il reste attrapable (${mnt && mnt.h} px)`);
 }
 
 fs.rmSync(dossier, { recursive: true, force: true });

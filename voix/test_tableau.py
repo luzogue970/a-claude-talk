@@ -1158,6 +1158,11 @@ def tout_genre_affiche_a_un_filtre():
         # une ligne de flux serait contradictoire : cette liste existe precisement parce
         # qu'une proposition posee dans le fil ne se lit pas.
         "propositions",
+        # « file » est la LISTE de ce qui attend la fin du tour : elle pilote un bandeau
+        # au-dessus de la barre, pas une ligne de conversation. En faire du flux
+        # republierait la meme liste a chaque ajout, retrait et depart — au milieu de la
+        # reponse qu'on est justement en train de lire.
+        "file",
     }
     attendus = publies - hors_flux
     manquants = sorted(attendus - declares)
@@ -1168,7 +1173,11 @@ def tout_genre_affiche_a_un_filtre():
     # a vide les selecteurs de modele et de delai pendant des semaines.
     durables = {"config", "modeles", "efforts", "delais", "moteurs_stt", "moteur_actif",
                 "consommation", "conversations", "micro", "quota", "pupitre", "retenir",
-                "travail", "etat", "fond", "agents"}
+                "travail", "etat", "fond", "agents",
+                # Un message mis « a la suite » survit a la reconnexion : le telephone se
+                # verrouille pendant un tour de vingt minutes, et au reveil la page doit
+                # redire ce qui attend — sinon on le retape, et il part deux fois.
+                "file"}
     from tableau import ETATS
     oublies = sorted(durables - set(ETATS))
     dire(not oublies,
