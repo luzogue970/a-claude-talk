@@ -2533,7 +2533,25 @@ class Worker:
         # rebasculerait sur Opus sans raison.
         if config.cle_de_modele_hors_forfait(cle):
             self._credits_vus = ""
-        await self.client.set_model(identifiant)
+        try:
+            await self.client.set_model(identifiant)
+        except Exception as erreur:
+            # L'autre bout peut refuser la bascule elle-meme, et ce refus n'est PAS une
+            # panne de notre cote : le 19 decembre 2026, demander Fable sur un compte sans
+            # credits a rendu « 429 Usage credits are required for this model · model not
+            # changed ». Sans ce garde, l'exception remontait jusqu'au repartiteur de
+            # commandes — la page affichait « commande « modele » en echec » suivie d'une
+            # trace, la voix ne disait rien du tout, et la conversation restait sur le
+            # modele d'avant sans que personne ne l'apprenne. Un refus se DIT, et le chemin
+            # pour le dire existe deja : c'est celui du couple refuse.
+            detail = str(erreur).strip()
+            if _SIGNE_CREDITS.search(detail):
+                raison = (f"{libelle.split(' —')[0]} se paie en crédits hors forfait, et le "
+                          f"compte n'en a plus : on reste sur le modèle courant")
+            else:
+                raison = f"changement de modèle refusé par Claude ({detail[:160]})"
+            log.warning("changement de modèle refusé : %s", detail)
+            return self._refuser_le_couple(raison)
         self.modele = identifiant
         self._rendre_apres_tour = temporaire and identifiant != self._modele_base
         self._voir("modele", modele=identifiant, cle=cle, libelle=libelle,
@@ -2591,8 +2609,20 @@ class Worker:
             return ""
 
         ancien, ancienne_pompe = self.client, self._pompe
-        nouveau = ClaudeSDKClient(self._options(effort=cle, reprendre=self._sid_vivant()))
-        await nouveau.connect()
+        try:
+            nouveau = ClaudeSDKClient(self._options(effort=cle, reprendre=self._sid_vivant()))
+            await nouveau.connect()
+        except Exception as exc:
+            # Reconstruire peut rater, et le 19 decembre 2026 ça a rate en plein tour :
+            # « No conversation found with session ID ». L'ajustement automatique d'effort
+            # tourne a CHAQUE tour — sans ce garde, une reprise impossible ne degradait pas
+            # l'effort, elle TUAIT le tour, et la demande se perdait avec. L'ancien client
+            # n'a pas bouge : on le garde, on reste au niveau d'avant, et on le dit.
+            log.warning("changement d'effort refuse : %s", exc)
+            self._voir("log", niveau="WARNING", source="effort",
+                       texte=f"niveau d'effort inchangé — la liaison n'a pas pu être "
+                             f"reconstruite ({str(exc)[:120]})")
+            return ""
         # Bascule seulement maintenant : jusqu'ici l'ancien client servait encore.
         self.client = nouveau
         self.effort = cle

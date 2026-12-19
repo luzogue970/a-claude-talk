@@ -288,3 +288,19 @@ et `inactif` sous la main, et aucun des deux ne date un tour.
 
 Ce qui regarde une session de l'extérieur n'a que ce fichier. Un champ qu'on n'y publie
 pas devient un champ que quelqu'un d'autre reconstruit mal.
+
+## Changer de modèle ou d'effort peut être REFUSÉ, et un refus se dit
+
+Les deux bascules parlent à l'autre bout, et l'autre bout peut dire non :
+`set_model` a rendu `429 Usage credits are required for this model · model not changed`
+(compte sans crédits, 19 décembre 2026), et la reconstruction de liaison de
+`changer_effort` a rendu `No conversation found with session ID` **en plein tour** —
+l'exception remontait jusqu'au nœud de réponse et tuait la demande avec elle.
+
+- **Rien ne remonte brut.** Les deux passent par `try/except` : l'ancien état reste en
+  place, la raison part au journal de la page (`_refuser_le_couple` pour le modèle), et le
+  chemin vocal la dit — `agent.py` lit `refus_credits` quand aucun libellé ne revient.
+- **Un refus de crédits se nomme comme tel** (`_SIGNE_CREDITS`), les autres pannes portent
+  ce que l'autre bout a répondu. « Modèle inconnu » et « compte à sec » ne se confondent
+  pas : on répète le même ordre indéfiniment en croyant avoir mal prononcé.
+- Le tableau montre l'autre moitié du fait : `extra_usage` sur la carte de consommation.

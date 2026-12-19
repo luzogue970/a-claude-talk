@@ -48,8 +48,24 @@ class ClientDouble:
         self.modeles.append(identifiant)
 
 
-async def changer_effort_sans_sdk(w, cle, construits=None):
-    """Changer d'effort reconstruit le client : on double le SDK, pas la regle."""
+class ClientQuiRefuse(ClientDouble):
+    """Un SDK qui refuse la bascule elle-même, comme le vrai le fait quand le compte est
+    à sec : la demande part, l'autre bout répond 429, rien n'a changé."""
+
+    def __init__(self, message):
+        super().__init__()
+        self.message = message
+
+    async def set_model(self, identifiant):
+        self.modeles.append(identifiant)
+        raise Exception(self.message)
+
+
+async def changer_effort_sans_sdk(w, cle, construits=None, panne=""):
+    """Changer d'effort reconstruit le client : on double le SDK, pas la regle.
+
+    `panne` fait echouer la reconnexion, comme le vrai SDK le fait quand Claude Code ne
+    retrouve pas la session a reprendre."""
     import worker as module_worker
 
     class ClientReconstruit(ClientDouble):
@@ -59,7 +75,8 @@ async def changer_effort_sans_sdk(w, cle, construits=None):
                 construits.append(options)
 
         async def connect(self):
-            pass
+            if panne:
+                raise Exception(panne)
 
         async def disconnect(self):
             pass
@@ -679,11 +696,110 @@ def je_dicte_sur_fable_les_credits_lachent_et_ca_continue():
     asyncio.run(parcours())
 
 
+
+def le_refus_du_sdk_se_dit_au_lieu_de_tomber():
+    """Mesuré le 19 décembre 2026 : demander Fable depuis la page d'une conversation a rendu
+    « Exception: API error: 429 Usage credits are required for this model · model not
+    changed », remontée brute jusqu'au répartiteur de commandes. Ce qui serait cassé pour
+    moi : je touche le sélecteur de modèle, rien ne change, et rien ne me dit pourquoi —
+    « commande « modele » en echec » et une trace, ou le silence complet côté voix.
+    """
+    import config
+    from worker import Worker
+
+    async def essai():
+        print("\n=== le SDK refuse la bascule : on le DIT, on ne tombe pas ===")
+        w = Worker.__new__(Worker)
+        w.client = ClientQuiRefuse(
+            "API error: 429 Usage credits are required for this model · model not changed")
+        w._tableau = TableauMuet()
+        w.refus_credits = ""
+        w._credits_vus = ""
+        w.effort = "medium"
+        w.modele = config.MODELES["opus"][0]
+        w._modele_base = w.modele
+        w._rendre_apres_tour = False
+        dit = await w.changer_modele("fable", temporaire=False)
+        dire(dit == "", "le changement ne rend aucun libellé : il n'a pas eu lieu")
+        dire(w.modele == config.MODELES["opus"][0],
+             "la conversation tourne toujours sur le modèle d'avant")
+        dire("crédits" in w.refus_credits,
+             "la raison parle de crédits, pas de « modèle inconnu »")
+        dire("Fable" in w.refus_credits, "… et nomme le modèle que je venais de demander")
+        dire("crédits" in w._tableau.textes(),
+             "la page le lit dans son journal au lieu d'une trace Python")
+        genres = [g for g, _ in w._tableau.lignes]
+        dire("modele" not in genres,
+             "et SURTOUT rien n'annonce une bascule qui n'a pas eu lieu")
+
+        print("\n=== une panne qui n'est pas un refus de crédits se dit aussi ===")
+        w.client = ClientQuiRefuse("API error: 500 internal")
+        w._tableau = TableauMuet()
+        w.refus_credits = ""
+        dit = await w.changer_modele("haiku")
+        dire(dit == "", "pas de libellé non plus")
+        dire(w.refus_credits and "crédits" not in w.refus_credits,
+             "la raison est dite, mais elle n'invente pas une histoire de crédits")
+        dire("500" in w.refus_credits, "elle porte ce que l'autre bout a répondu")
+
+        print("\n=== et quand le SDK accepte, rien de tout ça ne se déclenche ===")
+        w.client = ClientDouble()
+        w._tableau = TableauMuet()
+        w.refus_credits = ""
+        dit = await w.changer_modele("haiku")
+        dire(dit.startswith("Haiku"), "le libellé revient")
+        dire(w.refus_credits == "", "aucun refus en mémoire")
+        dire(w.modele == config.MODELES["haiku"][0], "et le modèle courant a bien bougé")
+
+    asyncio.run(essai())
+
+
+
+def une_reconstruction_ratee_ne_tue_pas_le_tour():
+    """Mesuré le 19 décembre 2026, suite `boucle`, en plein tour : l'ajustement automatique
+    de l'effort a reconstruit la liaison, Claude Code a répondu « No conversation found with
+    session ID », et l'exception est remontée jusqu'au nœud qui produit la réponse. Ce qui
+    serait cassé pour moi : je pose une demande, l'agent décide tout seul de monter d'un
+    cran, et ma demande meurt — pas de réponse, pas d'explication, juste une trace.
+    """
+    import config
+    from worker import Worker
+
+    async def essai():
+        print("\n=== la liaison refuse de se reconstruire : on reste au niveau d'avant ===")
+        w = Worker.__new__(Worker)
+        ancien = ClientDouble()
+        w.client = ancien
+        w._tableau = TableauMuet()
+        w._pompe = None
+        w.refus_credits = ""
+        w.effort = "medium"
+        w.modele = config.MODELES["opus"][0]
+        w.occupe = False
+        w.session_id = None
+        w.reprise = None
+        w._can_use_tool = None
+        w._ultracode_voulu = False
+        dit = await changer_effort_sans_sdk(
+            w, "high", panne="No conversation found with session ID: aeca87c7")
+        dire(dit == "", "aucun libellé : le changement n'a pas eu lieu")
+        dire(w.effort == "medium", "le niveau courant n'a pas bougé")
+        dire(w.client is ancien, "et la conversation parle toujours au client d'avant")
+        dire("effort" in w._tableau.textes() or "inchangé" in w._tableau.textes(),
+             "la page l'apprend par son journal, pas par une trace Python")
+        dire("aeca87c7" in w._tableau.textes(),
+             "… avec ce que l'autre bout a dit, pour qu'on sache quoi chercher")
+
+    asyncio.run(essai())
+
+
 def main():
     le_couple_qui_vide_le_compte_est_nomme()
     au_demarrage_la_session_s_ouvre_quand_meme()
     les_deux_portes_refusent()
+    le_refus_du_sdk_se_dit_au_lieu_de_tomber()
     ultracode_reste_ultracode()
+    une_reconstruction_ratee_ne_tue_pas_le_tour()
     des_credits_a_sec_ne_se_confondent_pas_avec_un_quota_plein()
     le_sdk_annonce_le_depassement_et_on_le_lit()
     on_ne_bascule_que_quand_ca_repare_quelque_chose()
