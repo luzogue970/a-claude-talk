@@ -46,10 +46,12 @@ class FauxPorteParole:
 
 class FauxJournal:
     def __init__(self, lignes=("modifie voix/a.py",), arret=None, jetons=1200, duree=4.2,
-                 textes=()):
+                 textes=(), reponses=()):
         # Ce que Claude a ECRIT pendant le tour. C'est la source de verite pour savoir si la
         # reponse se termine sur une question : le bilan parle, lui, est une reecriture.
         self.textes = list(textes)
+        # L'identifiant que l'API donne a chacun, au meme rang.
+        self.reponses = list(reponses)
         self._lignes = list(lignes)
         self._arret = arret
         self.jetons = jetons
@@ -127,6 +129,36 @@ def chaque_reponse_porte_son_identifiant():
     dire([f["id"] for f in fins] == ["p1", "p2"],
          "la page reçoit la fin de chaque reponse, avec sa cle : c'est elle qui porte les boutons")
     dire(fins[0]["mots"] == 1, "et le nombre de mots, pour afficher la longueur sans la relire")
+
+
+def le_bilan_dit_a_quelle_reponse_il_appartient():
+    """Mesure sur 25 conversations reelles : onze reponses sur 181 perdaient leur bouton ou
+    se fondaient dans une autre, parce que la page rangeait le bilan « dans la derniere
+    chose ecrite » — et qu'un message en file part avant le bilan du tour qu'il suit."""
+    print("\n=== le bilan rejoint SA reponse, meme quand la suivante a deja commence ===")
+
+    def reponse_de(journal):
+        v = neuve()
+        debriefer(v, ["un bout. ", "un autre."], journal)
+        return [d.get("reponse") for g, d in v.tableau.publies if g == "voix"]
+
+    dire(reponse_de(FauxJournal(textes=["je cherche", "voilà"], reponses=["msg_1", "msg_2"]))
+         == ["msg_2", "msg_2"],
+         "chaque bout nomme la derniere chose ecrite du tour : c'est elle, la reponse")
+    dire(reponse_de(FauxJournal(textes=["voilà", "vu par un délégué"], reponses=["msg_1", ""]))
+         == ["msg_1", "msg_1"],
+         "un delegue qui ecrit en dernier ne la lui prend pas")
+    dire(reponse_de(FauxJournal(textes=["voilà"], reponses=[""])) == [None, None],
+         "sans identifiant, il n'en invente pas un : la page revient a l'ordre d'arrivee")
+    muets = reponse_de(FauxJournal())
+    dire(muets[0] == muets[1] and muets[0].startswith("voix-"),
+         "un tour sans un mot ecrit en recoit un a lui, pour qu'on retienne qu'on l'a ecoute")
+    dire(reponse_de(FauxJournal())[0] != muets[0], "et deux tours muets ne se confondent pas")
+    v = neuve()
+    debriefer(v, ["voilà."], FauxJournal(textes=["voilà"], reponses=["msg_9"],
+                                         arret="arrêté par un quota"))
+    dire({d.get("reponse") for g, d in v.tableau.publies if g == "voix"} == {"msg_9"},
+         "la raison d'un arret se range au meme endroit que le bilan")
 
 
 def une_reponse_qui_pose_une_question_le_dit():
@@ -280,6 +312,7 @@ def le_titre_arrive_une_fois_et_en_fond():
 def main():
     ce_qui_se_lit_est_ce_qui_se_dit()
     chaque_reponse_porte_son_identifiant()
+    le_bilan_dit_a_quelle_reponse_il_appartient()
     une_reponse_qui_pose_une_question_le_dit()
     l_historique_parle_est_borne()
     la_raison_d_un_arret_est_dite_en_dur()

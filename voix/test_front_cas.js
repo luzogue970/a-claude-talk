@@ -5056,6 +5056,182 @@ async function testerPropositions() {
 }
 
 
+// Demande le 23 decembre 2026 : « je peux ecouter que la derniere reponse alors que je veux
+// pouvoir remonter la conversation et ecouter une autre reponse », et « les reponses qui
+// n ont jamais ete ecoutees, elles ont un truc qui permet de le notifier ».
+//
+// Mesure sur 25 conversations reelles : 181 reponses, dont 3 sans bouton, 5 fondues dans une
+// autre ligne et 3 collees a des etapes — plus 74 etapes qui avaient l allure d une reponse,
+// sans son bouton. Deux causes : le message en file part AVANT le debrief de la reponse
+// precedente, et le rejeu de l historique ne voyait ni les etapes ni tous les debuts de tour.
+async function testerEcoutees() {
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  const microtaches = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const visible = l => !!(l && l.zoneEcoute) && l.zoneEcoute.hidden !== true;
+  const bouton = l => l.zoneEcoute.children[0];
+  const a = (l, c) => l.classList.contains(c);
+  const ordresEcoute = () => envoyes.filter(o => o.cmd === 'ecoutee');
+  const repartir = () => {
+    couperLectureLocale(); noteBarre(null);
+    recevoir({ genre: 'vider' });
+    sockets.length = 0; brancher(); ouvrirSock();
+    envoyes.length = 0; joues.length = 0; requetes.length = 0; azureMarche = true;
+  };
+
+  titre('remonter le fil : chaque reponse garde son bouton, meme quand les demandes s enchainent');
+  repartir();
+  emettre({ genre: 'toi', texte: 'premiere demande' });
+  emettre({ genre: 'travail', actif: true });
+  emettre({ genre: 'texte', texte: 'Reponse une, ecrite.', suite: true, rid: 'msg_A' });
+  const repA = dernier;
+  dire(!a(repA, 'jamais'),
+       'une reponse encore en train de s ecrire n est pas annoncee comme « a ecouter »');
+  emettre({ genre: 'tour', actions: 0, texte: '' });
+  emettre({ genre: 'travail', actif: false });
+  dire(a(repA, 'jamais') && visible(repA),
+       'le tour fini, elle l est : verte, avec son bouton, sans attendre le debrief');
+
+  // La file part des la fin du tour, donc avant que le debrief de la premiere soit dit.
+  emettre({ genre: 'toi', texte: 'deuxieme demande' });
+  emettre({ genre: 'travail', actif: true });
+  emettre({ genre: 'texte', texte: 'Reponse deux, ecrite.', suite: true, rid: 'msg_B' });
+  const repB = dernier;
+  const lignesAvant = flux.children.length;
+  emettre({ genre: 'voix', texte: 'La une, dite. ', id: 'p1', reponse: 'msg_A', suite: true });
+  emettre({ genre: 'voix', texte: 'Et sa fin.', id: 'p1', reponse: 'msg_A', suite: true });
+  dire(flux.children.length === lignesAvant,
+       'le debrief en retard n ouvre pas de bulle a part au milieu de la reponse suivante');
+  dire(/La une, dite. Et sa fin/.test(repA.texteParle || '') && !repB.texteParle,
+       'il rejoint SA reponse, pas celle qui est en train de s ecrire');
+  dire(visible(repA) && visible(repB), 'et les deux reponses gardent chacune leur bouton');
+  emettre({ genre: 'tour', actions: 0, texte: '' });
+  emettre({ genre: 'travail', actif: false });
+  emettre({ genre: 'voix', texte: 'La deux, dite.', id: 'p2', reponse: 'msg_B', suite: true });
+  dire(/La deux/.test(repB.texteParle || '') && !/La deux/.test(repA.texteParle || ''),
+       'la seconde recoit le sien a son tour');
+
+  requetes.length = 0;
+  bouton(repA).onclick();
+  await tick(); await tick(); await tick();
+  const lu = requetes.filter(r => /\/parler\/preparer$/.test(r.url))
+                     .map(r => JSON.parse(r.opts.body).texte)[0] || '';
+  dire(/La une, dite/.test(lu) && !/La deux/.test(lu),
+       'en remontant, le bouton de la premiere lit la premiere : ' + JSON.stringify(lu));
+
+  titre('un message glisse en plein tour : etape ou reponse, la suite le dit');
+  repartir();
+  emettre({ genre: 'toi', texte: 'lance' });
+  emettre({ genre: 'travail', actif: true });
+  emettre({ genre: 'texte', texte: 'Je regarde.', suite: true, rid: 'msg_C' });
+  const enCours = dernier;
+  emettre({ genre: 'toi', texte: 'au fait, pense aussi a ça' });
+  emettre({ genre: 'outil', nom: 'Read', cible: 'x', id: 'oC' });
+  dire(a(enCours, 'etape') && !visible(enCours) && !a(enCours, 'jamais'),
+       'un outil derriere : c etait une etape, elle n a ni bouton ni signal vert');
+  emettre({ genre: 'texte', texte: 'Voila, c est fait.', suite: true, rid: 'msg_D' });
+  const finC = dernier;
+  emettre({ genre: 'toi', texte: 'et encore un mot' });
+  emettre({ genre: 'texte', texte: ' Et teste.', suite: true, rid: 'msg_D' });
+  dire(/c est fait\. Et teste/.test(finC.brutMd || ''),
+       'une phrase coupee par ce message se termine dans SA bulle : ' + JSON.stringify(finC.brutMd));
+  emettre({ genre: 'tour', actions: 1, texte: '' });
+  emettre({ genre: 'travail', actif: false });
+  dire(visible(finC) && a(finC, 'jamais') && !a(finC, 'etape'),
+       'et la fin du tour en fait une reponse a ecouter');
+  emettre({ genre: 'outil', nom: 'Bash', cible: 'agent en fond', id: 'oF', parent: 'ag1' });
+  dire(!a(finC, 'etape') && visible(finC),
+       'l outil d un sous-agent qui tourne en fond ne lui reprend pas son bouton');
+
+  titre('l historique relu : les etapes en sont, les reponses s ecoutent toutes');
+  repartir();
+  let n = vuJusqua + 1;
+  const passe = evs => recevoir({ genre: '_histoire',
+    evenements: evs.map(e => Object.assign({ n: n++, h: '09:00', passe: true }, e)) });
+  passe([
+    { genre: 'toi', texte: 'question 1' },
+    { genre: 'texte', texte: 'Je cherche.', rid: 'h1' },
+    { genre: 'outil', nom: 'Read', cible: 'a.py', id: 'oh1' },
+    { genre: 'texte', texte: 'Reponse 1.', rid: 'h2', vue: true },
+    { genre: 'toi', texte: 'question 2' },
+    { genre: 'texte', texte: 'Reponse 2.', rid: 'h3' },
+    { genre: 'systeme', texte: 'une tache de fond est finie' },
+    { genre: 'texte', texte: 'Reponse 3.', rid: 'h4' },
+    { genre: 'toi', texte: 'question 4' },
+    { genre: 'texte', texte: 'Reponse 4.', rid: 'h5', ancienne: true },
+  ]);
+  const h = r => lignesRid.get(r);
+  dire(a(h('h1'), 'etape') && !visible(h('h1')),
+       'ce que Claude disait en travaillant n a plus l air d une reponse sans bouton');
+  dire(['h2', 'h3', 'h4', 'h5'].every(r => visible(h(r))),
+       'les quatre reponses ont leur bouton');
+  dire(new Set(['h2', 'h3', 'h4', 'h5'].map(h)).size === 4,
+       'et aucune n est fondue dans une autre, meme sans question entre les deux');
+  dire(a(h('h2'), 'deja') && bouton(h('h2')).textContent === 'réécouter',
+       'celle que j avais ecoutee le dit encore apres le rechargement');
+  dire(a(h('h3'), 'jamais') && a(h('h4'), 'jamais') && bouton(h('h3')).textContent === 'écouter',
+       'celles que je n ai jamais ecoutees m appellent');
+  dire(!a(h('h5'), 'jamais') && !a(h('h5'), 'deja'),
+       'celle d avant ce suivi reste neutre : on n en sait rien, on n affirme rien');
+
+  const avantRappel = flux.children.length;
+  recevoir({ genre: 'texte', texte: 'Reponse 4.', rappel: true, rid: 'h5', h: '09:00' });
+  dire(flux.children.length === avantRappel,
+       'le rappel du dernier echange n ecrit pas une seconde fois ce qui est a l ecran');
+
+  titre('ecoutee : quand on l a entendue, pas quand on a appuye');
+  audioSansFin = true;
+  envoyes.length = 0;
+  bouton(h('h3')).onclick();
+  await tick(); await microtaches(); await tick();
+  dire(a(h('h3'), 'jamais') && !ordresEcoute().length,
+       'l appui seul ne suffit pas : un doigt qui glisse ne raye pas une reponse');
+  lecteur.currentTime = 1; lecteur.ontimeupdate();
+  dire(a(h('h3'), 'jamais'), 'une seconde de son non plus');
+  lecteur.currentTime = 3.2; lecteur.ontimeupdate();
+  dire(a(h('h3'), 'deja') && !a(h('h3'), 'jamais'), 'trois secondes, si');
+  dire(bouton(h('h3')).textContent === 'réécouter', 'et le bouton le dit aussi avec un mot');
+  dire(ordresEcoute().length === 1 && ordresEcoute()[0].ids.includes('h3'),
+       'le PC l apprend : ' + JSON.stringify(ordresEcoute()));
+  lecteur.currentTime = 4; lecteur.ontimeupdate();
+  dire(ordresEcoute().length === 1, 'une seule fois, pas a chaque battement du lecteur');
+  dire(a(h('h4'), 'jamais'), 'et la voisine, elle, reste a ecouter');
+  couperLectureLocale(); audioSansFin = false;
+
+  bouton(h('h4')).onclick();
+  for (let i = 0; i < 6; i++) await tick();
+  dire(a(h('h4'), 'deja'), 'une reponse plus courte que trois secondes compte a sa fin');
+
+  titre('le telephone se verrouille avant de l avoir dit : ce n est pas perdu');
+  dire(/h3/.test(localStorage.getItem('ecoutees-a-dire') || ''),
+       'tant que le PC n a pas confirme, la page le garde');
+  // La socket, pas `recevoir` : l accuse et le bonjour arrivent par le fil, comme en vrai.
+  const parLeFil = d => socket.onmessage({ data: JSON.stringify(d) });
+  parLeFil({ genre: 'ecoutee', accuse: true, ids: ['msg_A', 'h3', 'h4'] });
+  dire(!localStorage.getItem('ecoutees-a-dire'), 'confirme, elle l oublie');
+  passe([{ genre: 'toi', texte: 'q5' }, { genre: 'texte', texte: 'Reponse 5.', rid: 'h6' }]);
+  fermerSock(1006);
+  envoyes.length = 0;
+  marquerLue(h('h6'));
+  dire(!ordresEcoute().length && /h6/.test(localStorage.getItem('ecoutees-a-dire') || ''),
+       'liaison coupee : rien ne part, et rien ne se perd');
+  sockets.length = 0; brancher(); ouvrirSock();
+  parLeFil({ genre: '_bonjour', rejoue: 0 });
+  dire(ordresEcoute().some(o => o.ids.includes('h6')), 'au retour de la liaison, elle le redit');
+  parLeFil({ genre: 'ecoutee', accuse: true, ids: ['h6'] });
+
+  titre('ecoutee sur un autre appareil : elle s eteint ici aussi');
+  passe([{ genre: 'toi', texte: 'q6' }, { genre: 'texte', texte: 'Reponse 6.', rid: 'h7' }]);
+  dire(a(h('h7'), 'jamais'), 'pas encore entendue');
+  emettre({ genre: 'ecoutee', ids: ['h7'] });
+  dire(a(h('h7'), 'deja'), 'le PC dit qu elle l a ete ailleurs : le vert s eteint');
+  dire(texteDeLigne(h('h7')).trim() === 'Reponse 6.',
+       'et « réécouter » ne finit pas dans ce qui est lu a voix haute : '
+       + JSON.stringify(texteDeLigne(h('h7'))));
+  repartir();
+  localStorage.removeItem('ecoutees-a-dire');
+}
+
+
 // ---------------------------------------------------------------------------------------
 // « J ai envoye deux pieces jointes, mais on ne voit pas qu on en a envoye. »
 //
@@ -5361,6 +5537,7 @@ function testerGestesBarre() {
       .then(testerJointesVues)
       .then(testerALaSuite)
       .then(testerGestesBarre)
+      .then(testerEcoutees)
       .then(testerVersionEnService)
       .catch(e => { console.error('  ECHEC asynchrone : ' + (e && e.stack || e)); ok = false; })
       .then(() => {

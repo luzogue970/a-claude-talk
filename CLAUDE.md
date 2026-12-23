@@ -239,7 +239,7 @@ Or `rejouer_session` renvoie déjà `evenements[-limite:]` : **tout ce qui préc
 était lu, parsé, puis jeté.** On se place donc à `taille - REJEU_OCTETS` (8 Mo) et
 on lit la fin. Même résultat à l'écran, **164 s → 1,1 s**.
 
-Trois choses que le raccourci a coûtées, et qu'il ne faut pas redéfaire :
+Quatre choses que le raccourci a coûtées, et qu'il ne faut pas redéfaire :
 
 - **La première ligne du budget est jetée** : elle est coupée en deux par la
   position de départ. L'oublier ne lève rien — l'erreur est avalée ligne par
@@ -250,6 +250,10 @@ Trois choses que le raccourci a coûtées, et qu'il ne faut pas redéfaire :
 - **`isSidechain` est écarté.** Le travail intérieur d'un sous-agent n'est pas la
   conversation ; le rejouer ferait apparaître, sous le nom de l'utilisateur, des
   consignes qu'il n'a jamais écrites. Le SDK le faisait pour nous.
+- **Seules les lignes `user` et `assistant` sont la conversation.** Le CLI range aussi dans
+  le transcript une copie de ses envois à l'API (`api-request-blob`, sans identifiant ni
+  date) : 148 transcripts sur 150 le 23 décembre 2026. Rejouées, elles affichaient chaque
+  réponse recopiée une seconde fois, sous la question suivante.
 
 Le repli par le SDK reste, pour le seul cas où le fichier n'est pas là où on
 l'attend. `test_rejeu_gros` piège `get_session_messages` : s'il est appelé alors
@@ -259,6 +263,28 @@ Et la conséquence qu'on ne voyait pas : pendant ces deux minutes, la page de
 l'agent ne répondait pas, donc le lanceur du tableau le déclarait mort et **tuait
 son groupe de processus**. Le poids du transcript ne ralentissait pas l'ouverture,
 il l'empêchait.
+
+## Une réponse a un identifiant, et c'est lui qui la suit partout
+
+« Je ne peux écouter que la dernière réponse » (23 décembre 2026). Mesuré sur 25
+conversations réelles : onze réponses sur 181 sans bouton, fondues dans une autre ou
+collées à des étapes, et 74 étapes qui avaient l'allure d'une réponse sans son bouton. La
+page rangeait le débrief « dans la dernière chose écrite », or un message en file part
+**avant** le débrief du tour qu'il suit : l'ordre d'arrivée ment dès qu'on enchaîne.
+
+- **`rid` est l'identifiant que l'API donne au message** (`msg_…`). C'est le seul qui soit le
+  même en direct (`message_start`) et dans le transcript ; le `p{n}` d'un débrief repart de 1 à
+  chaque processus. Le débrief porte `reponse=<rid>` : il dit à qui il appartient. Un délégué
+  qui écrit en fond ne prête pas le sien.
+- **« Jamais écoutée » n'est pas « pas de trace ».** `ecoutees.py` date la naissance de son
+  fichier (`conversations/ecoutees.jsonl`) ; ce qui a été répondu avant reste neutre. Sans
+  cette date, la mise en service allumait en vert des mois de réponses déjà entendues.
+- **Écoutée veut dire entendue** : trois secondes de son, ou la fin. Pas l'appui — un doigt qui
+  glisse rayerait une réponse qu'on n'a jamais entendue.
+- **Un fichier d'ajout, jamais réécrit** : plusieurs agents partagent le dossier, et deux
+  réécritures concurrentes s'effacent l'une l'autre.
+- **La page redit tant qu'on n'a pas confirmé** (`ecoutees-a-dire` dans `localStorage`) : une
+  écoute se finit souvent téléphone verrouillé, donc liaison coupée.
 
 ## `/etat.json` date le TOUR, et c'est autre chose que l'âge de la session
 

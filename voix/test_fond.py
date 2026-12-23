@@ -883,6 +883,16 @@ def ce_que_fait_un_agent_se_lit_a_la_fin_de_son_transcript():
              f"la DERNIÈRE action est celle qu'on affiche : {fait!r}")
         dire(combien == 2, f"et le nombre d'outils appelés est compté : {combien}")
 
+        # Le CLI recopie ses envois à l'API dans le même fichier (décembre 2026) : comptées,
+        # ces copies doublaient le nombre d'outils annoncé pour chaque agent.
+        double = Path(d) / "agent-a3.jsonl"
+        appel = ligne("Read", {"file_path": "/x/y/config.py"})
+        double.write_text(appel + appel.replace('"type": "assistant"',
+                                                '"type": "api-request-blob"', 1),
+                          encoding="utf-8")
+        dire(fait_de_l_agent(double)[1] == 1,
+             "un appel recopié par le CLI ne compte qu'une fois")
+
         # Un agent qui vient de démarrer n'a pas encore de fichier. Cette lecture est un
         # agrément : si elle jette, elle emporte le suivi du workflow avec elle, et on
         # perd la seule chose qui disait que quelque chose tournait.

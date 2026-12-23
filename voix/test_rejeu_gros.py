@@ -84,6 +84,24 @@ def tu_lire_par_la_fin():
             dire(len(m) == 2 and all("sous-agent" not in str(x.message) for x in m),
                  "le travail intérieur d'un sous-agent n'est pas remis dans ma bouche")
 
+            # Le CLI recopie dans le transcript ce qu'il envoie à l'API. Mesuré le 23 décembre
+            # 2026 sur 148 des 150 derniers transcripts : la réponse revenait deux fois, la
+            # copie sous la question suivante, sans identifiant donc jamais « écoutée ».
+            def copie(role, contenu):
+                return ligne(role, contenu, type="api-request-blob", hash="0")
+            poser(Path(tmp), "copies", [
+                ligne("user", "première question"),
+                ligne("assistant", [{"type": "text", "text": "la réponse"}]),
+                ligne("user", "seconde question"),
+                copie("system", "les consignes de la machine"),
+                copie("user", [{"type": "text", "text": "première question"}]),
+                copie("assistant", [{"type": "text", "text": "la réponse"}]),
+            ])
+            evenements, _ = journal.rejouer_session("copies")
+            dire([e.get("texte") for e in evenements]
+                 == ["première question", "la réponse", "seconde question"],
+                 "au retour sur une conversation, chaque réponse n'est là qu'une fois, à sa place")
+
             poser(Path(tmp), "abime", [
                 ligne("user", "avant"),
                 '{"message": {"role": "user", "content": "coupé au mi\n',

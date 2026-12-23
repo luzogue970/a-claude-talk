@@ -31,6 +31,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 import deploiement
+import ecoutees
 import propositions
 
 # La voix d'Azure se lit dans la configuration, comme partout ailleurs. Aucun cycle : config
@@ -305,8 +306,8 @@ class Tableau:
         # reponse recue. C'est le minimum pour savoir ou l'on en est, et c'est precisement
         # ce qu'on perdait : un flux tronque peut rendre une page qui ne dit plus de quoi
         # on parlait.
-        self.dernier_echange: dict[str, str] = {"question": "", "reponse": "",
-                                                "hq": "", "hr": ""}
+        self.dernier_echange: dict = {"question": "", "reponse": "",
+                                      "hq": "", "hr": "", "rid": "", "ancienne": False}
         # Une file bornee par client, servie par un seul ecrivain. La version precedente
         # creait une tache asyncio PAR evenement et PAR client, sans jamais les attendre :
         # sur une session de deux jours avec des deltas de reflexion, ca faisait des dizaines
@@ -359,7 +360,8 @@ class Tableau:
         self.histoire.clear()
         # L'echange retenu part avec : il appartient a la conversation qu'on quitte, et le
         # rappeler au-dessus de la nouvelle ferait croire qu'on y a deja parle.
-        self.dernier_echange = {"question": "", "reponse": "", "hq": "", "hr": ""}
+        self.dernier_echange = {"question": "", "reponse": "", "hq": "", "hr": "",
+                                "rid": "", "ancienne": False}
 
     def _noter_echange(self, e: dict):
         """Retenir la question posee et la reponse ecrite depuis.
@@ -372,13 +374,18 @@ class Tableau:
         genre, texte = e.get("genre"), (e.get("texte") or "")
         if genre == "toi":
             self.dernier_echange = {"question": texte[:ECHANGE_MAX], "reponse": "",
-                                    "hq": e.get("h", ""), "hr": ""}
+                                    "hq": e.get("h", ""), "hr": "",
+                                    "rid": "", "ancienne": False}
         elif genre == "texte" and texte:
             deja = self.dernier_echange["reponse"]
             if deja and not e.get("suite"):
                 deja += "\n\n"
             self.dernier_echange["reponse"] = (deja + texte)[:ECHANGE_MAX]
             self.dernier_echange["hr"] = e.get("h", "")
+            # La derniere ecrite est LA reponse du tour : c'est elle qu'on ecoute, donc son
+            # identifiant qui dit si elle l'a ete.
+            self.dernier_echange["rid"] = e.get("rid") or ""
+            self.dernier_echange["ancienne"] = bool(e.get("ancienne"))
 
     def _rappels(self, passe: list[dict]) -> list[dict]:
         """Ce qu'il faut remettre en tete du rejeu pour que la page sache de quoi on parle.
@@ -406,7 +413,10 @@ class Tableau:
         apres = passe[place + 1:] if place >= 0 else passe
         if r and not any(e.get("genre") == "texte" for e in apres):
             rappels.append({"genre": "texte", "texte": r, "t": 0.0,
-                            "h": self.dernier_echange.get("hr", ""), "rappel": True})
+                            "h": self.dernier_echange.get("hr", ""), "rappel": True,
+                            "rid": self.dernier_echange.get("rid", ""),
+                            "vue": ecoutees.est_ecoutee(self.dernier_echange.get("rid")),
+                            "ancienne": self.dernier_echange.get("ancienne", False)})
         return rappels
 
     def publier(self, genre: str, **donnees):
@@ -1365,6 +1375,21 @@ class Tableau:
                         texte = ordre.get("texte") if isinstance(ordre, dict) else None
                         if isinstance(texte, str) and texte.strip():
                             log.info("page · %s", texte[:300])
+                        continue
+                    if nom == "ecoutee":
+                        # Une reponse vient d'etre entendue. Ni un ordre a l'agent, ni un
+                        # secret de la page : retenu sur le disque, et dit aux AUTRES pages
+                        # — par le flux, donc une page qui se branche plus tard le sait
+                        # aussi. L'accuse part toujours, meme pour un doublon : c'est lui qui
+                        # permet a la page d'arreter de le redire.
+                        ids = ordre.get("ids") if isinstance(ordre, dict) else None
+                        neufs = ecoutees.noter(ids)
+                        if neufs:
+                            self.publier("ecoutee", ids=neufs)
+                        await repondre(json.dumps(
+                            {"genre": "ecoutee", "accuse": True,
+                             "ids": [i for i in ids if isinstance(i, str)]
+                             if isinstance(ids, list) else []}, ensure_ascii=False))
                         continue
                     if not self._on_commande:
                         # L'agent finit de demarrer : on garde la commande pour lui.
@@ -2743,6 +2768,19 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 .lecture button.ecouter::before{content:"\25B6\FE0E";font-size:9px;margin-right:5px;
   vertical-align:1px;opacity:.9}
 .lecture button.vif{border-color:var(--voix);color:#7ee08d}
+/* Jamais ecoutee : la seule chose verte et PLEINE du fil. On la cherche en faisant defiler,
+   sans lire — donc le bord de la bulle, le bouton et un point la disent ensemble. Une fois
+   ecoutee, elle s'eteint et son bouton change de mot. */
+.ev:is(.g-texte,.g-voix).jamais{border-left:3px solid #4ade80;background:#13201a}
+.ev:is(.g-texte,.g-voix).jamais:hover{background:#16261e}
+.ev:is(.g-texte,.g-voix).deja{border-left-color:#2d3743}
+.ev.jamais .lecture{align-items:center}
+.ev.jamais .lecture::after{content:"";width:9px;height:9px;border-radius:50%;
+  background:#4ade80;flex:none}
+.ev.jamais .lecture button.ecouter{background:#4ade80;border-color:#4ade80;color:#06210f}
+.ev.jamais .lecture button.ecouter:hover{background:#6ee7a0;border-color:#6ee7a0;color:#06210f}
+.ev.deja .lecture button.ecouter{background:transparent;border-color:#2d3743;color:#8b98a7;
+  font-weight:500}
 .fenetre{color:#e3b341;margin-left:2px}
 .fenetre.nul{color:#7d8590}
 .g-erreur .badge{color:var(--erreur)} .g-erreur .corps{color:#ffb3ad}
@@ -3098,6 +3136,8 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      qu'on les voie. La cible tactile recommandee ne descend pas sous 32 px. */
   .lecture { gap: 8px; margin-left: 0; display: flex; margin-top: 6px; }
   .lecture button { font-size: 13px; padding: 6px 14px; min-height: 34px; }
+  /* Le geste le plus frequent sur une reponse, au pouce et souvent sans regarder. */
+  .lecture button.ecouter { font-size: 14px; padding: 8px 16px; min-height: 40px; }
   #bas { bottom: calc(var(--barre) + 8px); }
 
   /* --- Panneaux flottants -------------------------------------------------------- */
@@ -4473,8 +4513,106 @@ let dernier = null;
 // - `voixRepliee` : l'identifiant du debrief deja replie dans cette reponse. Un second
 //   debrief, avec un autre identifiant, est une AUTRE reponse et reprend sa propre bulle.
 let ligneEcrit = null, ligneEcoute = null, ligneReponse = null, voixRepliee = null;
-function nouveauTour() {
-  ligneEcrit = null; ligneEcoute = null; ligneReponse = null; voixRepliee = null;
+// - `enSuspens` : ce que Claude ecrivait quand un message est arrive EN PLEIN tour. On ne
+//   sait pas encore ce que c'est : un outil derriere en fait une etape, la fin du tour en
+//   fait une reponse. L'oublier laissait une bulle qui avait tout d'une reponse, sauf le
+//   bouton.
+// - `tourOuvert` : le dernier « travail » vu DANS LE FLUX, en direct ou rejoue. Un tour
+//   reparti tout seul n'a pas de « toi », et le rejeu ne le voyait donc pas commencer.
+let enSuspens = null, numTour = 0, tourOuvert = false;
+function nouveauTour(parTravail) {
+  if (ligneEcrit && !ligneEcrit.conclue) enSuspens = ligneEcrit;
+  // « c'est parti. » se dit entre le message et le debut du travail : c'est le meme tour,
+  // et l'interjection doit encore pouvoir rendre son bouton a la reponse qui arrive.
+  const inter = parTravail && ligneEcoute && ligneEcoute.estInterjection ? ligneEcoute : null;
+  numTour++;
+  ligneEcrit = null; ligneEcoute = inter; ligneReponse = null; voixRepliee = null;
+}
+
+// --- ce qui a deja ete ecoute --------------------------------------------------------------
+//
+// « Si j'ai envoye plusieurs messages et que je ne sais plus ou j'en suis » : une reponse
+// jamais entendue se voit, une reponse entendue s'efface. La cle est `rid`, l'identifiant
+// que l'API donne au message : c'est le seul qui soit le meme en direct et a la reprise.
+const lignesRid = new Map();    // rid -> la ligne qui porte cette reponse
+const ecoutees = new Set();     // les rid deja entendus, ici ou sur un autre appareil
+let ligneLue = null;            // la ligne que CET appareil est en train de lire
+// Ce que le PC n'a pas encore confirme. Une ecoute se finit souvent telephone verrouille,
+// donc liaison coupee : la dire une fois et l'oublier la perdrait la ou elle compte le plus.
+const CLE_ECOUTEES = "ecoutees-a-dire";
+const ecouteesADire = new Set();
+try {
+  for (const rid of JSON.parse(localStorage.getItem(CLE_ECOUTEES) || "[]")) {
+    if (typeof rid === "string") { ecouteesADire.add(rid); ecoutees.add(rid); }
+  }
+} catch (_) {}
+
+function garderEcoutees() {
+  try {
+    if (ecouteesADire.size) {
+      localStorage.setItem(CLE_ECOUTEES, JSON.stringify([...ecouteesADire].slice(-200)));
+    } else localStorage.removeItem(CLE_ECOUTEES);
+  } catch (_) {}
+}
+
+// Directement sur la socket, pas par `envoyerCmd` : hors ligne, celui-ci ne garde que le
+// dernier ordre de chaque sorte et l'annonce dans la barre. Deux ecoutes en feraient une,
+// et personne n'a rien demande qui merite une annonce.
+function direEcoutees() {
+  if (!ecouteesADire.size || !socket || socket.readyState !== 1) return;
+  try {
+    socket.send(JSON.stringify({ cmd: "ecoutee", ids: [...ecouteesADire].slice(0, 200) }));
+  } catch (_) {}
+}
+
+// Ce que le PC confirme, ou ce qu'un autre appareil vient d'entendre.
+function appliquerEcoutees(ids) {
+  let retire = false;
+  for (const rid of ids || []) {
+    ecoutees.add(rid);
+    retire = ecouteesADire.delete(rid) || retire;
+    majEcoute(lignesRid.get(rid));
+  }
+  if (retire) garderEcoutees();
+}
+
+function marquerLue(ligne) {
+  // Une reponse encore en train de s'ecrire n'a pas ete entendue : on en a entendu le debut.
+  if (!ligne || !ligne.conclue || ligne.estEtape) return;
+  const neufs = (ligne.rids || []).filter(rid => !ecoutees.has(rid));
+  if (!neufs.length) return;
+  for (const rid of neufs) { ecoutees.add(rid); ecouteesADire.add(rid); }
+  majEcoute(ligne);
+  garderEcoutees();
+  direEcoutees();
+}
+
+// Trois allures, et une seule qui appelle. « jamais » : verte et pleine. « deja » : eteinte,
+// et le bouton dit « réécouter » — la couleur seule ne se lit pas en plein soleil. Ni l'une
+// ni l'autre : on ne sait pas (reponse d'avant ce suivi), donc on n'affirme rien.
+function majEcoute(ligne) {
+  if (!ligne || !ligne.classList) return;
+  const rids = ligne.rids || [];
+  const reponse = !!(rids.length && ligne.conclue && !ligne.estEtape);
+  const deja = reponse && rids.every(rid => ecoutees.has(rid));
+  ligne.classList.toggle("deja", deja);
+  ligne.classList.toggle("jamais", reponse && !deja && !ligne.ancienne);
+  const b = ligne.zoneEcoute && ligne.zoneEcoute.children[0];
+  if (b) b.textContent = deja ? "réécouter" : "écouter";
+}
+
+// Cette ligne EST une reponse, plus rien ne la fera etape.
+function conclure(ligne) {
+  if (!ligne || ligne.estEtape || ligne.conclue) return;
+  ligne.conclue = true;
+  majEcoute(ligne);
+}
+
+function porterRid(ligne, rid) {
+  if (!ligne || !rid) return;
+  if (!ligne.rids) ligne.rids = [];
+  if (!ligne.rids.includes(rid)) ligne.rids.push(rid);
+  if (!lignesRid.has(rid)) lignesRid.set(rid, ligne);
 }
 
 // Une reponse, une bulle, une ecoute.
@@ -4493,16 +4631,34 @@ function nouveauTour() {
 // Seuls les debriefs IDENTIFIES se replient. Une interjection (« c'est parti. ») n'a pas
 // d'identifiant, elle precede le travail, et un tour qui ne produit QU'elle doit rester
 // reecoutable sur sa propre ligne.
+//
+// Et le debrief dit A QUI il appartient (`reponse`). La page le devinait a l'ordre
+// d'arrivee : « la derniere chose ecrite ». Or un message mis en file part des la fin du
+// tour, AVANT le debrief — l'ordre donnait donc soit la reponse d'apres, soit rien du tout,
+// et une bulle a part a qui le tour suivant reprenait son bouton. C'est « je ne peux ecouter
+// que la derniere » : mesure sur 25 conversations reelles, onze reponses sur 181.
 function replierVoix(e) {
-  if (e.genre !== "voix" || !e.id || !ligneReponse) return null;
+  if (e.genre !== "voix" || !e.id) return null;
+  if (e.reponse) {
+    const l = lignesRid.get(e.reponse);
+    if (!l || l.estEtape || l.dataset.g !== "texte") return null;
+    if (l.idDebrief && l.idDebrief !== e.id) return null;
+    return replierDans(l, e);
+  }
+  if (!ligneReponse) return null;
   if (voixRepliee !== null && voixRepliee !== e.id) { ligneReponse = null; return null; }
   voixRepliee = e.id;
-  ligneReponse.replieVoix = true;
+  return replierDans(ligneReponse, e);
+}
+function replierDans(ligne, e) {
+  ligne.replieVoix = true;
+  ligne.idDebrief = e.id;
   // Le filtre « écrit » pourrait la masquer, et elle porte desormais la reponse PARLEE :
   // la cacher reviendrait a perdre le debrief sans que rien ne le dise.
-  if (ligneReponse.dataset) ligneReponse.dataset.toujours = "1";
-  if (ligneReponse.style) ligneReponse.style.display = "";
-  return ligneReponse;
+  if (ligne.dataset) ligne.dataset.toujours = "1";
+  if (ligne.style) ligne.style.display = "";
+  conclure(ligne);
+  return ligne;
 }
 // Vrai pendant le rejeu de l'historique : les lignes du passé ne s'animent pas, sinon une
 // reconnexion déclencherait cinq cents animations simultanées.
@@ -4537,6 +4693,23 @@ function ajouter(e) {
   // Une question neuve ouvre un tour neuf : ce qui a été écrit avant ne s'écoute plus avec
   // ce qui va l'être.
   if (e.genre === "toi") nouveauTour();
+  // Dans l'historique, un message inséré par la machine — une tâche de fond qui se termine —
+  // ouvre un tour au même titre qu'une question : ce qui suit est une autre réponse.
+  if (e.genre === "systeme" && e.passe) nouveauTour();
+  // Ces quatre-là ne sont pas des lignes, ce sont des FAITS sur les lignes. Le rejeu les
+  // faisait passer ici, où ils devenaient des lignes invisibles sans effet : après un
+  // rechargement, les tours se confondaient et « ta réponse » disparaissait.
+  if (e.genre === "travail") {
+    if (e.actif && !tourOuvert) nouveauTour(true);
+    tourOuvert = !!e.actif;
+    return;
+  }
+  if (e.genre === "parole_fin") { marquerAttente(e); outillerParole(e); return; }
+  if (e.genre === "lecture") return;
+  if (e.genre === "ecoutee") { appliquerEcoutees(e.ids); return; }
+  // Le rappel du dernier échange revient à chaque reconnexion, sans numéro. Celui qui est
+  // déjà à l'écran n'a pas besoin d'y être deux fois.
+  if (e.genre === "texte" && e.rappel && e.rid && lignesRid.has(e.rid)) return;
   // Un résultat vide sert à clore l'indicateur de son outil, pas à remplir le flux d'une
   // ligne sans contenu.
   if (e.genre === "resultat" && !e.texte && e.id) {
@@ -4570,14 +4743,30 @@ function ajouter(e) {
   const propos = dernier && dernier.querySelector(".propos");
   // Un outil qui demarre CLOT ce qui etait ecrit : Claude a repris son travail, donc ce
   // qu'il venait d'ecrire n'etait pas sa reponse mais une etape.
-  if (e.genre === "outil" && !e.passe) cloreEcrit();
+  //
+  // Dans l'historique aussi : une étape y gardait l'allure d'une réponse, sans le bouton.
+  // Mais pas l'outil d'un sous-agent, qui tourne en fond pendant que Claude conclut.
+  if (e.genre === "outil" && !e.parent) cloreEcrit();
   // Le debrief parle rejoint la reponse ecrite au lieu d'ouvrir sa propre ligne.
   const replie = replierVoix(e);
   // La ligne que CET evenement alimente. Pas forcement la derniere du flux : un bloc ecrit
   // continue de s'allonger alors qu'une ligne de reflexion s'est posee sous lui.
   let cible = null;
+  // Un message qui arrive en plein milieu d'une phrase ne la coupe pas en deux : la suite
+  // porte le même identifiant, elle rejoint sa ligne.
+  const sienne = e.genre === "texte" && e.rid && !e.passe ? lignesRid.get(e.rid) : null;
+  if (sienne && !sienne.estEtape && !sienne.idDebrief) ligneEcrit = sienne;
+  // Même chose pour un débrief qui a sa propre bulle : le tour suivant a déjà pu poser des
+  // lignes sous lui, et chaque morceau en ouvrait alors une de plus.
+  const bulle = e.genre === "voix" && e.id && e.reponse && !replie
+    ? lignesRid.get(e.reponse) : null;
+  // Deux messages distincts qui se suivent sont deux paragraphes, pas une phrase collée.
+  let joint = "";
   if (replie) {
     cible = replie;
+  } else if (bulle && bulle.idVoix === e.id) {
+    bulle.querySelector(".propos").textContent += e.texte;
+    cible = bulle;
   } else if (e.genre === "partiel" && meme && propos) {
     propos.textContent = e.texte;
     cible = dernier;
@@ -4590,7 +4779,8 @@ function ajouter(e) {
     // deux phrases de la meme reponse, et exiger que l'ecrit soit la derniere ligne du flux
     // coupait cette reponse en autant de blocs que de pensees. Tant qu'aucun outil n'a
     // tourne, ce qui s'ecrit prolonge le meme message.
-    ligneEcrit.brutMd = (ligneEcrit.brutMd || "") + (e.texte || "");
+    if (e.passe || (e.rid && ligneEcrit.rids && !ligneEcrit.rids.includes(e.rid))) joint = "\n\n";
+    ligneEcrit.brutMd = (ligneEcrit.brutMd || "") + joint + (e.texte || "");
     planifierMd(ligneEcrit);
     cible = ligneEcrit;
   } else if (AGREGE.has(e.genre) && meme && e.suite && propos) {
@@ -4617,7 +4807,8 @@ function ajouter(e) {
       + (AGREGE.has(e.genre) || e.genre === "partiel"
          ? `<span class="propos">${corps(e)}</span>` : corps(e))
       + `</div>`;
-    if (e.genre === "voix") ligne.idVoix = e.id || null;
+    ligne.tour = numTour;
+    if (e.genre === "voix") { ligne.idVoix = e.id || null; ligne.estInterjection = !e.id; }
     if (e.genre === "texte") ligne.brutMd = e.texte || "";
     flux.appendChild(ligne);
     dernier = ligne;
@@ -4691,7 +4882,10 @@ function ajouter(e) {
     // les concatener ferait relire la reponse deux fois de suite a voix haute. Il vit a
     // cote, et c'est lui que le bouton prefere — il est ecrit pour l'oreille.
     if (replie) cible.texteParle = (cible.texteParle || "") + (e.texte || "");
-    else cible.texteBrut = (cible.texteBrut || "") + (e.texte || "");
+    else cible.texteBrut = (cible.texteBrut || "") + joint + (e.texte || "");
+    porterRid(cible, e.genre === "texte" ? e.rid : e.reponse);
+    if (e.vue && e.rid) ecoutees.add(e.rid);
+    if (e.ancienne) cible.ancienne = true;
     // TOUTE reponse de Claude doit pouvoir etre ecoutee. La version precedente ne posait le
     // bouton que sur les lignes rejouees, en comptant sur « relire » — qui arrive avec
     // parole_fin — pour les lignes en direct. Or parole_fin ne suit que les DEBRIEFS, ceux
@@ -4699,9 +4893,20 @@ function ajouter(e) {
     // j'y vais ») n'en ont pas, donc n'avaient aucun bouton. D'ou « il apparait sur le
     // premier message et pas sur le second », selon lequel des deux etait une interjection.
     if (lireDeCeCote()) outillerEcoute(cible, e);
+    // Ce qui vient de l'historique est deja fini ; un outil derriere le declassera quand
+    // meme. Un debrief, lui, ne se dit qu'une fois le tour rendu.
+    if (e.passe || e.rappel || (e.genre === "voix" && e.id)) conclure(cible);
+    majEcoute(cible);
+    // Autre chose s'ecrit : ce qui etait en suspens n'a pas ete depasse par un outil.
+    if (e.genre === "texte" && enSuspens && enSuspens !== cible) {
+      conclure(enSuspens); enSuspens = null;
+    }
   }
   // Le tour est fini : ce qu'il a ecrit en dernier EST sa reponse, et le reste s'arrete la.
-  if (e.genre === "tour" || e.genre === "arret") { ligneEcrit = null; }
+  if (e.genre === "tour" || e.genre === "arret") {
+    conclure(ligneReponse); conclure(enSuspens);
+    ligneEcrit = null; enSuspens = null;
+  }
   if (e.genre === "tour" && !e.passe) ligneTour = cible;
   if (e.genre === "effort" && e.cle) {
     selEffort.value = e.cle;
@@ -6307,6 +6512,7 @@ function recevoir(e, etat = false) {
       file = []; fileBlocage = ""; majFile();
       idReponse = null; texteReponse = "";
       lignesVoix.clear();
+      lignesRid.clear(); enSuspens = null; ligneLue = null; tourOuvert = false;
       majCompteurs();
       // La barre aussi, et sans condition : ce qu'elle porte appartient à la conversation
       // qu'on quitte. Le garder l'enverrait à la suivante, qui n'a rien demandé — c'est la
@@ -6392,9 +6598,14 @@ function recevoir(e, etat = false) {
       outillerParole(e);
       return;
     }
+    if (e.genre === "ecoutee") { appliquerEcoutees(e.ids); return; }
     if (e.genre === "lecture") {
       lectureEnCours = e.actif ? e.id : null;
       majBoutonsLecture();
+      // Le PC vient de la dire a voix haute, jusqu'au bout, a quelqu'un assis devant. Vu
+      // d'un telephone, ça ne prouve rien : le PC parle peut-etre dans une piece vide.
+      if (!e.actif && e.entendue && !etat && !enRejeu && !lireDeCeCote()
+          && document.visibilityState === "visible") marquerLue(lignesVoix.get(e.id));
       // Filet de sécurité : si la lecture s'arrête et que le message n'a toujours pas été
       // pris en compte dix secondes plus tard, quelque chose s'est mal passé. Mieux vaut
       // effacer l'attente que la laisser affichée pour toujours — une indication fausse est
@@ -6445,8 +6656,9 @@ function recevoir(e, etat = false) {
         // au modele — ne passe par aucun « toi ». Sans cette remise a zero, sa premiere
         // ligne ecrite masquait le bouton « écouter » du tour precedent et lisait les deux
         // reponses collees. L'ouverture du travail, elle, est emise dans tous les cas.
-        nouveauTour();
+        nouveauTour(true);
       }
+      if (!etat) tourOuvert = !!e.actif;
       if (!e.actif) toutClore("travail terminé");
       debutTravail = e.actif ? Date.now() : null;
       if (e.actif && !minuteur) minuteur = setInterval(majTravail, 1000);
@@ -7184,7 +7396,7 @@ function texteDeLigne(ligne) {
   if (typeof ligne.texteBrut === "string") return ligne.texteBrut.trim();
   const corps = ligne.querySelector?.(".corps");
   return ((corps && corps.textContent) || "")
-    .replace(/\s*(couper|relire|écouter)\s*/g, " ").trim();
+    .replace(/\s*(couper|relire|réécouter|écouter)\s*/g, " ").trim();
 }
 
 // Un tour, une chose à écouter.
@@ -7220,24 +7432,39 @@ function rendreEcoute(ligne) {
 // Claude a écrit, puis il est reparti travailler, donc ce qu'il venait d'écrire racontait
 // son travail — ce n'était pas sa réponse.
 function cloreEcrit() {
-  const l = ligneEcrit;
-  ligneEcrit = null;
-  if (!l || l.estEtape) return;
+  const l = ligneEcrit, s = enSuspens;
+  ligneEcrit = null; enSuspens = null;
+  declasser(l);
+  if (s !== l) declasser(s);
+}
+function declasser(l) {
+  // Un debrief replie dedans en a fait une reponse pour de bon.
+  if (!l || l.estEtape || l.idDebrief) return;
   l.estEtape = true;
+  majEcoute(l);
   if (ligneReponse === l) ligneReponse = null;
   if (l.classList) l.classList.add("etape");
   const badge = l.querySelector?.(".badge");
   if (badge) badge.textContent = "étape";
-  if (ligneEcoute === l) { retirerEcoute(l); ligneEcoute = null; }
+  retirerEcoute(l);
+  if (ligneEcoute === l) ligneEcoute = null;
 }
 
 function outillerEcoute(ligne, e) {
-  if (!ligne || !lireDeCeCote()) return;
+  if (!ligne || ligne.estEtape || !lireDeCeCote()) return;
   // Une interjection isolée garde le sien tant que rien d'autre n'arrive : un tour qui ne
   // produit QUE « le micro est bien coupé » doit rester réécoutable. C'est la migration,
   // pas une liste de genres, qui règle le cas — et c'est pour ça qu'elle vaut mieux.
-  if (ligneEcoute && ligneEcoute !== ligne) retirerEcoute(ligneEcoute);
-  ligneEcoute = ligne;
+  //
+  // Et SEULE une interjection le cède. Une réponse garde le sien pour toujours, parce qu'on
+  // remonte le fil pour la réécouter ; un débrief qui rejoint la réponse d'un tour passé ne
+  // retire donc rien au tour en cours.
+  if (ligne.tour === undefined || ligne.tour === numTour) {
+    if (ligneEcoute && ligneEcoute !== ligne && ligneEcoute.estInterjection) {
+      retirerEcoute(ligneEcoute);
+    }
+    ligneEcoute = ligne;
+  }
   if (ligne.zoneEcoute) { rendreEcoute(ligne); return; }
   const corps = ligne.querySelector?.(".corps");
   if (!corps) return;
@@ -7256,6 +7483,7 @@ function outillerEcoute(ligne, e) {
     if (!t) { noteBarre("rien à lire dans cette ligne"); return; }
     couperLectureLocale();
     lectureLocale = true;
+    ligneLue = ligne;
     majBoutonLecture();
     lireTexte(t).then(bon => { if (!bon) couperLectureLocale(); });
   };
@@ -7325,6 +7553,7 @@ function outillerParole(e) {
       if (t) {
         couperLectureLocale();
         lectureLocale = true;
+        ligneLue = ligne;
         majBoutonLecture();
         lireTexte(t).then(bon => { if (!bon) couperLectureLocale(); });
         return;
@@ -7549,9 +7778,12 @@ function direIci(texte, derniere, rang) {
     if (gen !== genLecture) return;
     phraseCourante = rang;
     majJaugeLecture();
+    // La premiere phrase est passee : ce n'est plus un appui par erreur.
+    if (rang >= 1) marquerLue(ligneLue);
   };
   if (derniere) u.onend = () => {
     if (gen !== genLecture) return;
+    marquerLue(ligneLue); ligneLue = null;
     lectureLocale = false; lectureEnPause = false; majBoutonLecture();
   };
   // speak() EMPILE : la file est tenue par le navigateur, donc enchainer les phrases ne
@@ -7580,7 +7812,8 @@ async function lireTexte(texte) {
   majBarreLecture();
   const azure = await lireParAzure(texte);
   if (gen !== genLecture) return true;   // une autre lecture a pris la main entre-temps
-  if (azure) { lectureLocale = false; lectureEnPause = false;
+  if (azure) { marquerLue(ligneLue); ligneLue = null;
+               lectureLocale = false; lectureEnPause = false;
                majBoutonLecture(); return true; }
   lectureParAzure = false;
   phrasesEnLecture = decouperPhrases(texte);
@@ -7911,7 +8144,13 @@ function reprendreDepuisBandeau() {
   if (br) br.onclick = () => decalerLecture(-1);
   if (ba) ba.onclick = () => decalerLecture(1);
   if (lecteur) {
-    lecteur.ontimeupdate = majJaugeLecture;
+    lecteur.ontimeupdate = () => {
+      majJaugeLecture();
+      // Entendue, pas seulement demandee : trois secondes de son, ou la fin si elle est plus
+      // courte. `lecteurFin` dit que c'est bien la reponse qui joue, et non le silence qui
+      // debloque l'element, ni la queue de la precedente.
+      if (lecteurFin && lecteur.currentTime >= ECOUTE_MIN) marquerLue(ligneLue);
+    };
     // La duree n'est connue qu'une fois les en-tetes du MP3 lus. Sans ces deux-la, le rail
     // restait a « … » pendant toute la premiere lecture : `timeupdate` ne part qu'avec le
     // son, et Safari ne le repete pas si rien ne change.
@@ -7965,7 +8204,9 @@ function reprendreDepuisBandeau() {
   });
 })();
 
+const ECOUTE_MIN = 3;   // secondes de son a partir desquelles une reponse a ete ecoutee
 function couperLectureLocale() {
+  ligneLue = null;
   lectureLocale = false;
   lectureEnPause = false;
   phraseCourante = 0;
@@ -7984,6 +8225,7 @@ function basculerLectureIci() {
   if (!texte) { noteBarre("rien à lire : aucune réponse reçue pour l'instant"); return; }
   choisirVoix();
   lectureLocale = true;
+  ligneLue = lignesVoix.get(idReponse) || null;
   majBoutonLecture();
   lireTexte(texte).then(bon => { if (!bon) couperLectureLocale(); });
 }
@@ -9871,6 +10113,7 @@ function brancher() {
       // Un vocal garde repart AVANT les messages ecrits : il a ete dit, donc il est plus
       // ancien que tout ce qu'on a pu taper depuis, et son ordre dans la conversation compte.
       if (vocalEnAttente) renvoyerVocalEnAttente();
+      direEcoutees();
       const perdus = renvoyerEnVol();
       if (perdus) noteBarre(`rebranché — ${perdus} message${perdus > 1 ? "s" : ""} renvoyé${perdus > 1 ? "s" : ""}`, true);
       // Ce qu'on vient de retrouver, dit une fois. Le silence d'apres-reconnexion laissait

@@ -1163,6 +1163,10 @@ def tout_genre_affiche_a_un_filtre():
         # republierait la meme liste a chaque ajout, retrait et depart — au milieu de la
         # reponse qu'on est justement en train de lire.
         "file",
+        # « ecoutee » dit QUELLES reponses ont ete entendues : elle change l'allure de
+        # lignes deja la, elle n'en ajoute aucune. Une ligne par ecoute raconterait dans la
+        # conversation ce que le lisere vert dit deja a cote de la reponse.
+        "ecoutee",
     }
     attendus = publies - hors_flux
     manquants = sorted(attendus - declares)

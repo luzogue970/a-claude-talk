@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -57,6 +58,7 @@ import stt_local
 
 import complexite
 import config
+import ecoutees
 import journal
 import propositions
 import question_en_plan
@@ -922,7 +924,7 @@ class Voix(Agent):
             await asyncio.sleep(0.4)
         log.warning("attente de parole abandonnée après 90 s")
 
-    async def _lire(self, source):
+    async def _lire(self, source, cle: str | None = None):
         """Lire une réponse : attendre son tour, prendre la parole, la rendre à la fin.
 
         La poignée est conservée pour que la page puisse couper CETTE lecture — et non
@@ -956,12 +958,17 @@ class Voix(Agent):
                 self.inscription.liberer_parole()
             if self._lecture is poignee:
                 self._lecture = None
-            self._voir("lecture", actif=False, id=self._id_parole)
+            # Entendue JUSQU'AU BOUT, et par quelqu'un : une lecture coupee n'est pas une
+            # reponse ecoutee, et un agent lance sans haut-parleur (« console --text », ce
+            # que fait le tableau de bord) finit ses lectures sans avoir rien dit.
+            sortie = getattr(getattr(self.sess, "output", None), "audio", None)
+            entendue = sortie is not None and not getattr(poignee, "interrupted", False)
+            self._voir("lecture", actif=False, id=cle or self._id_parole, entendue=entendue)
 
         # Rendue par rappel, pas en attendant ici : la pompe doit rester libre de traiter
         # l'événement suivant pendant que la voix parle.
         poignee.add_done_callback(rendre)
-        self._voir("lecture", actif=True, id=self._id_parole)
+        self._voir("lecture", actif=True, id=cle or self._id_parole)
         return poignee
 
     def couper_lecture(self) -> bool:
@@ -978,10 +985,12 @@ class Voix(Agent):
         clic — parce que le texte existe toujours et qu'une deuxième synthèse ne coûte que
         des caractères, là où refaire le tour coûterait le travail entier.
         """
-        texte = (self._paroles.get(cle) if cle else None) or self._dernier_debrief
+        voulu = self._paroles.get(cle) if cle else None
+        texte = voulu or self._dernier_debrief
         if not texte:
             return False
-        await self._lire(texte)
+        # Relire celle d'il y a trois tours doit allumer SA ligne, pas la derniere.
+        await self._lire(texte, cle if voulu else None)
         return True
 
     async def _mesurer_quota(self):
@@ -1116,9 +1125,22 @@ class Voix(Agent):
         self._n_paroles += 1
         cle = f"p{self._n_paroles}"
         self._id_parole = cle
+        # A quelle reponse ECRITE appartient ce bilan. La page le devinait a l'ordre
+        # d'arrivee, et l'ordre ment des qu'on enchaine : un message en file part AVANT le
+        # bilan du tour qu'il suit, donc le bilan se rangeait dans la reponse suivante, ou
+        # dans une bulle a part qui perdait son bouton. Un tour sans un mot ecrit recoit un
+        # identifiant a lui : on peut l'ecouter, donc il faut pouvoir le retenir.
+        rids = [r for r in getattr(journal_, "reponses", None) or [] if r]
+        if rids:
+            reponse = rids[-1]
+        elif getattr(journal_, "textes", None):
+            reponse = ""
+        else:
+            reponse = f"voix-{uuid.uuid4().hex}"
+        de_qui = {"reponse": reponse} if reponse else {}
         async for bout in self.porte_parole.dire_flux(journal_):
             morceaux.append(bout)
-            self._voir("voix", texte=bout, suite=True, id=cle)
+            self._voir("voix", texte=bout, suite=True, id=cle, **de_qui)
             yield bout
         # La raison d'un arret anormal est dite EN DUR, apres le debrief : passee par le
         # porte-parole elle aurait ete reformulee, et surtout elle pouvait sauter — c'est un
@@ -1129,7 +1151,7 @@ class Voix(Agent):
         if arret:
             phrase = (" " if morceaux else "") + arret + "."
             morceaux.append(phrase)
-            self._voir("voix", texte=phrase, suite=True, id=cle)
+            self._voir("voix", texte=phrase, suite=True, id=cle, **de_qui)
             yield phrase
         # Kept so "répète" can say it again without paying for a second rewrite.
         self._dernier_debrief = "".join(morceaux).strip() or None
@@ -1786,10 +1808,16 @@ async def entrypoint(ctx: JobContext):
         # pousser d'un trait remplit la file du client jusqu'à ce qu'elle jette ses plus
         # anciens messages — on perdrait le début de la conversation qu'on vient de recharger.
         for i, e in enumerate(evenements):
+            if e["genre"] == "texte":
+                e.update(ecoutees.etat(e.get("rid"), e.pop("quand", None)))
             tableau.publier(e.pop("genre"), passe=True, **e)
             if i % 100 == 99:
                 await asyncio.sleep(0.05)
         log.info("historique rejoué : %d lignes", len(evenements))
+
+    # Avant le premier rejeu et la premiere reponse : c'est la date a partir de laquelle on
+    # saura dire « jamais ecoutee ».
+    await asyncio.to_thread(ecoutees.preparer)
 
     try:
         pressentie = journal.session_a_reprendre(

@@ -809,13 +809,14 @@ def libelle_injecte(texte: str) -> str:
 class _Message:
     """Juste assez pour que la boucle de rejeu ne sache pas d'ou vient la ligne.
 
-    `rejouer_session` ne lit qu'un attribut du message, `.message`. Reproduire ca ne
+    `rejouer_session` ne lit que `.message` — et `.quand` s'il y est. Reproduire ca ne
     demande pas le SDK — et le SDK, lui, demande le fichier entier."""
 
-    __slots__ = ("message",)
+    __slots__ = ("message", "quand")
 
-    def __init__(self, charge: dict):
+    def __init__(self, charge: dict, quand=None):
         self.message = charge
+        self.quand = quand
 
 
 def fichier_de_session(sid: str, dossier: str | None = None) -> Path | None:
@@ -866,9 +867,16 @@ def messages_de_la_fin(sid: str, dossier: str | None = None,
                 # qu'il n'a jamais ecrites. Le direct ne les publie pas davantage.
                 if d.get("isSidechain"):
                     continue
+                # Depuis la mi-decembre 2026, le CLI range aussi dans le transcript une copie
+                # de ce qu'il envoie a l'API (`api-request-blob`), sans identifiant ni date.
+                # Mesure du 23 : 148 des 150 derniers transcripts en portent, et chaque
+                # reponse recopiee revenait une seconde fois a l'ecran, sous la question
+                # SUIVANTE. Seules les lignes « user » et « assistant » sont la conversation.
+                if d.get("type") not in ("user", "assistant"):
+                    continue
                 charge = d.get("message")
                 if isinstance(charge, dict):
-                    messages.append(_Message(charge))
+                    messages.append(_Message(charge, d.get("timestamp")))
     except OSError:
         return None
     return messages
@@ -991,7 +999,11 @@ def rejouer_session(sid: str, dossier: str | None = None,
                 continue
             sorte = bloc.get("type")
             if sorte == "text" and (bloc.get("text") or "").strip():
-                evenements.append({"genre": "texte", "texte": bloc["text"].strip()})
+                # L'identifiant et la date partent avec : c'est ce qui permet de dire, a la
+                # reprise, si cette reponse-la a deja ete ecoutee.
+                evenements.append({"genre": "texte", "texte": bloc["text"].strip(),
+                                   "rid": charge.get("id") or "",
+                                   "quand": getattr(m, "quand", None)})
             elif sorte == "tool_use":
                 nom = bloc.get("name") or "?"
                 cible = _cible(nom, bloc.get("input") or {})

@@ -201,6 +201,10 @@ class Journal:
     question: str = ""
     outils: list[tuple[str, str]] = field(default_factory=list)
     textes: list[str] = field(default_factory=list)
+    # L'identifiant que l'API donne a chacun de ces textes, au meme rang. C'est lui qui
+    # rattache le bilan parle a SA reponse ecrite, et qui retient qu'on l'a ecoutee : il est
+    # aussi dans le transcript, donc il survit a une reprise.
+    reponses: list[str] = field(default_factory=list)
     refus: list[str] = field(default_factory=list)
     cout_usd: float | None = None
     duree_s: float | None = None
@@ -267,6 +271,7 @@ class Journal:
             question=self.question,
             outils=[o for j in tous for o in j.outils],
             textes=[t for j in tous for t in j.textes],
+            reponses=[r for j in tous for r in j.reponses],
             refus=[r for j in tous for r in j.refus],
             cout_usd=sum(j.cout_usd or 0 for j in tous) or None,
             duree_s=round(sum(j.duree_s or 0 for j in tous), 1) or None,
@@ -684,7 +689,11 @@ def fait_de_l_agent(fichier: Path, octets: int = FOND_QUEUE_OCTETS) -> tuple[str
                     d = json.loads(brute.decode("utf-8", "replace"))
                 except (ValueError, UnicodeDecodeError):
                     continue
-                charge = d.get("message") if isinstance(d, dict) else None
+                # Pas les copies d'envoi du CLI (`api-request-blob`) : elles repetent l'appel,
+                # et le compte de l'agent doublait. Voir `journal.messages_de_la_fin`.
+                if not isinstance(d, dict) or d.get("type") not in ("user", "assistant"):
+                    continue
+                charge = d.get("message")
                 contenu = charge.get("content") if isinstance(charge, dict) else None
                 if not isinstance(contenu, list):
                     continue
@@ -906,6 +915,8 @@ class Worker:
     # est exactement le bruit qu'on apprend a ne plus lire. Pose sur la CLASSE pour la
     # raison dite plus haut : plusieurs tests construisent un worker par `__new__`.
     _mur_annonce = False
+    # L'identifiant du message que l'API est en train d'ecrire.
+    _rid = ""
 
     def __init__(self, on_permission=None, on_question=None, tableau=None,
                  conversation=None):
@@ -2146,6 +2157,9 @@ class Worker:
                         await self.events.put(("outil", entree))
                     elif isinstance(block, TextBlock) and block.text.strip():
                         self.journal.textes.append(block.text.strip())
+                        self.journal.reponses.append(
+                            "" if parent
+                            else getattr(message, "message_id", None) or self._rid or "")
                     elif isinstance(block, ThinkingBlock):
                         pass  # already streamed as deltas
             elif isinstance(message, UserMessage):
@@ -2315,6 +2329,9 @@ class Worker:
         # outils en enchaine plusieurs : on CUMULE, sinon le compteur repartirait de zero a
         # chaque aller-retour.
         if genre == "message_start":
+            # Un delegue qui ecrit en fond ne prete pas son identifiant a la reponse du tour.
+            if not getattr(message, "parent_tool_use_id", None):
+                self._rid = (event.get("message") or {}).get("id") or ""
             usage = (event.get("message") or {}).get("usage") or {}
             # REMPLACE, n'additionne pas. L'entree d'un echange est le CONTEXTE que le modele
             # relit — la conversation entiere, largement servie par le cache. L'additionner a
@@ -2350,7 +2367,9 @@ class Worker:
         elif delta.get("type") == "text_delta":
             bout = delta.get("text") or ""
             if bout:
-                self._voir("texte", texte=bout, suite=True)
+                self._voir("texte", texte=bout, suite=True,
+                           rid="" if getattr(message, "parent_tool_use_id", None)
+                           else self._rid)
 
     def _systeme(self, message: SystemMessage):
         """Ce que le CLI raconte de lui-meme. On n'en retient que le compactage.
@@ -2478,7 +2497,8 @@ class Worker:
             # comptait les abandons.
             self.journal = (Journal(question=texte) if reprise is None else Journal(
                 question=reprise.question, outils=list(reprise.outils),
-                textes=list(reprise.textes), refus=list(reprise.refus),
+                textes=list(reprise.textes), reponses=list(reprise.reponses),
+                refus=list(reprise.refus),
                 relances=reprise.relances + (0 if (mur or bascule) else 1),
                 murs=reprise.murs + (1 if mur else 0),
                 bascules=reprise.bascules + (1 if bascule else 0)))

@@ -35,6 +35,8 @@ SUITES = [
      "relecture d'une conversation : une ligne signée « toi » vient vraiment de toi", False),
     ("historique-tot", "test_historique_tot.py", "py",
      "l'historique est là quand la page arrive, pas après le démarrage de « claude »", False),
+    ("ecoutees", "test_ecoutees.py", "py",
+     "une réponse jamais écoutée se voit, et ça survit au redémarrage", False),
     ("rejeu-gros", "test_rejeu_gros.py", "py",
      "une conversation de 334 Mo s'ouvre aussi vite qu'une petite", False),
     ("reglages", "test_reglages.py", "py",

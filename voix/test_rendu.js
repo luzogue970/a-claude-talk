@@ -460,6 +460,37 @@ setTimeout(async () => {
     };
   }
 
+  // --- jamais ecoutee, deja ecoutee : ce qui se voit en faisant defiler -------------
+  // Deux reponses jumelles, l une entendue et l autre pas. La question posee a l ecran :
+  // est-ce qu on les distingue SANS lire, et est-ce que le bouton se touche du premier coup.
+  {
+    const evs = [
+      { genre: "toi", texte: "une" },
+      { genre: "texte", texte: "La reponse deja entendue. ".repeat(12), rid: "rv1", vue: true },
+      { genre: "toi", texte: "deux" },
+      { genre: "texte", texte: "La reponse jamais entendue. ".repeat(12), rid: "rv2" },
+      { genre: "toi", texte: "trois" },
+      { genre: "texte", texte: "La reponse d avant ce suivi.", rid: "rv3", ancienne: true },
+    ];
+    recevoir({ genre: "_histoire", evenements: evs.map((e, i) =>
+      Object.assign({ n: 943 + i, h: "14:33:00", passe: true }, e)) });
+    await poser();
+    const mesurer = (rid) => {
+      const l = lignesRid.get(rid), b = l.querySelector(".lecture button.ecouter");
+      const r = b.getBoundingClientRect(), s = cs(b);
+      const pt = getComputedStyle(l.querySelector(".lecture"), "::after");
+      const pr = l.querySelector(".propos").getBoundingClientRect();
+      return { mot: b.textContent.trim(), h: Math.round(r.height), w: Math.round(r.width),
+               px: parseFloat(s.fontSize), fondB: s.backgroundColor, encre: s.color,
+               fond: cs(l).backgroundColor, bord: cs(l).borderLeftColor,
+               bordPx: parseFloat(cs(l).borderLeftWidth),
+               point: pt.content !== "none" ? parseFloat(pt.width) : 0,
+               droite: Math.round(r.right), sous: Math.round(r.top - pr.bottom) };
+    };
+    releve.ecoutees = { vue: innerWidth, deja: mesurer("rv1"), jamais: mesurer("rv2"),
+                        neutre: mesurer("rv3") };
+  }
+
   // --- l air entre les blocs, mesure a l ecran -------------------------------------
   // « des choses que j ai dites et des reponses qui se font un peu collees ». Ce qui se
   // voit est l ECART REEL entre deux boites : une marge peut etre ecrite dans la feuille
@@ -1290,6 +1321,47 @@ if (r.liaison) {
 // dites et des reponses qui se font un peu collees ». Ce qui porte le sens n est pas la
 // valeur d une marge, c est l ORDRE des trois : un tour doit respirer plus qu une reponse,
 // sinon rien ne dit, en defilant vite, ou commence ce qu on vient de demander.
+// --- jamais ecoutee / deja ecoutee ------------------------------------------------------
+// Demande le 23 decembre 2026 : « elles sont peut-etre plus vertes, ou elles ont un truc qui
+// permet de notifier qu'elles n'ont jamais ete ecoutees ».
+{
+  const clarte = (c) => {
+    const [a, b, d] = (c.match(/[\d.]+/g) || []).map(Number)
+      .map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * a + 0.7152 * b + 0.0722 * d;
+  };
+  const contraste = (x, y) => {
+    const [h, l] = [clarte(x), clarte(y)].sort((p, q) => q - p);
+    return (h + 0.05) / (l + 0.05);
+  };
+  dire(r.ecoutees && rt.ecoutees, "les trois allures d'une réponse ont été mesurées");
+  for (const [ou, x] of [["au large", r.ecoutees], ["sur téléphone", rt.ecoutees]]) {
+    if (!x) continue;
+    const { deja, jamais, neutre } = x;
+    dire(jamais.bord !== deja.bord && jamais.fond !== deja.fond && jamais.fondB !== deja.fondB,
+         `${ou} : une réponse jamais écoutée se distingue par le bord, le fond et le bouton `
+         + `(${jamais.bord} contre ${deja.bord})`);
+    dire(jamais.point >= 8 && !deja.point && !neutre.point,
+         `${ou} : elle seule porte le point vert (${jamais.point} px)`);
+    dire(neutre.fondB !== jamais.fondB && neutre.fond !== jamais.fond,
+         `${ou} : une réponse d'avant ce suivi ne se fait pas passer pour « à écouter »`);
+    dire(jamais.mot === "écouter" && deja.mot === "réécouter",
+         `${ou} : le mot change aussi, pour qui voit mal le vert (${jamais.mot} / ${deja.mot})`);
+    dire(contraste(jamais.encre, jamais.fondB) >= 4.5,
+         `${ou} : « écouter » se lit sur son fond vert (contraste `
+         + `${contraste(jamais.encre, jamais.fondB).toFixed(1)})`);
+    dire(jamais.droite <= x.vue && deja.droite <= x.vue && jamais.sous >= 0,
+         `${ou} : le bouton reste à l'écran, sous le texte`);
+  }
+  if (rt.ecoutees) {
+    for (const [nom, b] of Object.entries(rt.ecoutees)) {
+      if (nom === "vue") continue;
+      dire(b.h >= 40 && b.px >= 13,
+           `sur téléphone, « ${b.mot} » se touche et se lit (${b.w}x${b.h} px, ${b.px} px)`);
+    }
+  }
+}
+
 for (const [ou, a] of [["au large", r.air], ["sur téléphone", rt.air]]) {
   if (!a) continue;
   dire(a.repond >= 8,
