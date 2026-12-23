@@ -312,7 +312,10 @@ def changer_de_modele_ne_se_devine_pas():
     v = neuve()
     dit = ex(v, "modele", "change de modèle")
     dire(v.worker.modeles == [], "sans modele nomme, RIEN ne bascule")
-    dire(dit.startswith("sur quel modèle ?") and "Opus 5" in dit and "Haiku 4.5" in dit,
+    # Les libelles se lisent dans config.MODELES : le 23 decembre 2026 la liste entiere a
+    # change de generation d'un coup, et un libelle code en dur ici rougissait sur du code sain.
+    attendus = [l.split(" —")[0] for l in (lib for _, lib in config.MODELES.values())]
+    dire(dit.startswith("sur quel modèle ?") and all(x in dit for x in attendus),
          f"on demande lequel, en listant ce qui existe : {dit!r}")
 
     v = neuve()

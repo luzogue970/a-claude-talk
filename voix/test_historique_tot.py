@@ -51,7 +51,7 @@ def tu_la_decision():
     importlib.reload(journal)
 
     ici = "/a/projet/repris"
-    c = journal.Conversation("repris", "claude-opus-5", "xhigh", chemin=ici)
+    c = journal.Conversation("repris", "claude-opus-5-6", "xhigh", chemin=ici)
     c.note_session("sess-la-bonne")
     c.tour_utilisateur("une question")
     c.tour_claude("une réponse")

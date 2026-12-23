@@ -105,9 +105,6 @@ DEEPGRAM_MODELE = os.environ.get("VOIX_DEEPGRAM_MODELE", "nova-3")
 DEEPGRAM_KEYTERM = os.environ.get("VOIX_DEEPGRAM_KEYTERM", "1") not in ("0", "non", "false")
 
 # --- Claude ------------------------------------------------------------------
-WORKER_MODEL = os.environ.get("VOIX_WORKER_MODEL", "claude-opus-5")
-
-
 def _plafond(nom: str, conversion):
     """Un plafond de travail, ou None s'il n'y en a pas.
 
@@ -152,11 +149,36 @@ MAX_TAMPON = int(os.environ.get("VOIX_MAX_TAMPON") or 64 * 1024 * 1024)
 # premier de la liste mais WORKER_MODEL, publie a part comme « actuel ». Ajouter un modele ici
 # suffit donc a le rendre choisissable a la voix comme a la souris, sans toucher au front.
 MODELES = {
-    "opus": ("claude-opus-5", "Opus 5 — le plus capable"),
-    "fable": ("claude-fable-5-1", "Fable 5.1 — le plus récent"),
-    "sonnet": ("claude-sonnet-5", "Sonnet 5 — équilibré"),
-    "haiku": ("claude-haiku-4-5", "Haiku 4.5 — le plus rapide"),
+    "opus": ("claude-opus-5-6", "Opus 5.6 — le plus capable"),
+    "fable": ("claude-fable-5-2", "Fable 5.2 — en crédits hors forfait"),
+    "sonnet": ("claude-sonnet-5-6", "Sonnet 5.6 — le routinier"),
+    "haiku": ("claude-haiku-5-5", "Haiku 5.5 — le plus rapide"),
 }
+
+# Les identifiants qu'on a ranges AVANT, et qui trainent encore dans
+# `~/.config/claude-talk/reglages.json` ou dans un `VOIX_WORKER_MODEL` pose a la main. Sans
+# cette table, une bascule de generation transforme un reglage valide en modele inconnu :
+# `cle_du_modele` rendrait la chaine telle quelle, `changer_modele` ne la trouverait pas
+# dans MODELES et renverrait "" — un selecteur qui ne fait rien, sans un mot pour le dire.
+# On ne les PROPOSE plus, on se contente de les comprendre.
+ANCIENS_MODELES = {
+    "claude-opus-5": "opus", "claude-opus-5-5": "opus",
+    "claude-fable-5": "fable", "claude-fable-5-1": "fable",
+    "claude-sonnet-5": "sonnet", "claude-sonnet-5-5": "sonnet",
+    "claude-haiku-4-5": "haiku", "claude-haiku-4-5-20251001": "haiku",
+}
+
+# Et on le traduit TOUT DE SUITE, une fois pour toutes. Comprendre l'ancien nom ne suffisait
+# pas : le worker garde `_modele_base = WORKER_MODEL` et compare l'identifiant demande a cette
+# chaine-la. Avec « claude-opus-5 » en base, redemander Opus posait un modele different de la
+# base — donc un changement TEMPORAIRE, rendu a la fin du tour, pour un modele ou l'on etait
+# deja. On range le nom d'aujourd'hui des l'import : plus rien en aval n'a a y penser.
+def _modele_range(nom: str) -> str:
+    return MODELES.get(ANCIENS_MODELES.get(nom, ""), (nom, ""))[0]
+
+
+WORKER_MODEL = _modele_range(os.environ.get("VOIX_WORKER_MODEL", "claude-opus-5-6"))
+
 
 def cle_de_effort(niveau: str) -> str:
     return niveau if niveau in EFFORTS else WORKER_EFFORT
@@ -166,7 +188,7 @@ def cle_du_modele(nom: str) -> str:
     for cle, (identifiant, _) in MODELES.items():
         if identifiant == nom:
             return cle
-    return nom
+    return ANCIENS_MODELES.get(nom, nom)
 
 
 # Le modele et l'effort COURANTS, sous la forme que la page et le tableau de bord lisent.
@@ -301,7 +323,7 @@ def cle_de_modele_hors_forfait(nom: str) -> bool:
 # ambitieuse, et xhigh est exactement ce qu'ultracode envoie au SDK.
 if refus_du_couple(cle_du_modele(WORKER_MODEL), WORKER_EFFORT):
     WORKER_EFFORT = "xhigh"
-SPEAKER_MODEL = os.environ.get("VOIX_SPEAKER_MODEL", "claude-haiku-4-5")
+SPEAKER_MODEL = os.environ.get("VOIX_SPEAKER_MODEL", "claude-haiku-5-5")
 WORKDIR = os.environ.get("VOIX_WORKDIR", os.getcwd())
 
 # Measured on this machine, writing a file in the project vs a shell command writing

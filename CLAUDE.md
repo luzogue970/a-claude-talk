@@ -105,7 +105,7 @@ Le tableau de bord l'écrit depuis son onglet Dev.
 - **`os.environ.setdefault`**, même règle que les secrets : une variable posée à la
   main gagne. Une variable **vide** ne gagne pas — c'est un oubli, et `float("")`
   faisait tomber l'import sans nommer ni la variable ni le script fautif.
-- Le fichier stocke **l'identifiant du modèle** (`claude-opus-5`), pas la clé courte,
+- Le fichier stocke **l'identifiant du modèle** (`claude-opus-5-6`), pas la clé courte,
   parce que c'est ce que `VOIX_WORKER_MODEL` attend. Embarquer la table des modèles
   dans `reglages.py` l'aurait mise en double de `config.MODELES` ;
   `config.cle_du_modele()` fait la traduction là où on en a besoin — et la commande

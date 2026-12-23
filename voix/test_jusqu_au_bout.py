@@ -92,7 +92,7 @@ def resultat(subtype="success", api=None, texte=None, tours=1):
 
 
 def parole(texte):
-    return AssistantMessage(content=[TextBlock(text=texte)], model="claude-opus-5")
+    return AssistantMessage(content=[TextBlock(text=texte)], model="claude-opus-5-6")
 
 
 async def attendre(predicat, limite=3.0):

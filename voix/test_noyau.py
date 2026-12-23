@@ -2,7 +2,7 @@
 No audio, no LiveKit — just the two pieces the old system got wrong."""
 import asyncio, os, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
-os.environ.setdefault("VOIX_WORKER_MODEL", "claude-haiku-4-5")
+os.environ.setdefault("VOIX_WORKER_MODEL", "claude-haiku-5-5")
 os.environ.setdefault("VOIX_WORKER_EFFORT", "low")
 os.environ.setdefault("VOIX_WORKDIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

@@ -39,7 +39,7 @@ def principal():
     fusionner.journal = journal
 
     def lancement(projet, sid, chemin, tours=2):
-        c = journal.Conversation(projet, "claude-opus-5", "xhigh", chemin=chemin)
+        c = journal.Conversation(projet, "claude-opus-5-6", "xhigh", chemin=chemin)
         if sid:
             c.note_session(sid)
         for i in range(tours):

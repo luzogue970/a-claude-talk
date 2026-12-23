@@ -49,7 +49,7 @@ async def principal():
          "« faux » s'écrit 0 — écrit « False », config.py l'aurait lu comme vrai")
     dire(reglages._texte(5.0) == "5", "5.0 s'écrit « 5 », comme la page l'affiche")
     dire(reglages._texte(7.5) == "7.5", "une demi-seconde ne se perd pas en route")
-    dire(reglages._texte("claude-opus-5") == "claude-opus-5", "un texte passe tel quel")
+    dire(reglages._texte("claude-opus-5-6") == "claude-opus-5-6", "un texte passe tel quel")
 
     print("\n=== TU — un fichier illisible ne fait pas tomber le démarrage ===")
     with tempfile.TemporaryDirectory() as d:
@@ -70,10 +70,10 @@ async def principal():
     try:
         for variable in reglages.VARIABLES.values():
             os.environ.pop(variable, None)
-        os.environ["VOIX_WORKER_MODEL"] = "claude-haiku-4-5"
-        reglages.appliquer({"modele": "claude-opus-5", "effort": "xhigh",
+        os.environ["VOIX_WORKER_MODEL"] = "claude-haiku-5-5"
+        reglages.appliquer({"modele": "claude-opus-5-6", "effort": "xhigh",
                             "effort_auto": False, "ecoute_min": 8.0})
-        dire(os.environ["VOIX_WORKER_MODEL"] == "claude-haiku-4-5",
+        dire(os.environ["VOIX_WORKER_MODEL"] == "claude-haiku-5-5",
              "une session lancée à la main garde SON modèle, le réglage général ne l'écrase pas")
         dire(os.environ["VOIX_WORKER_EFFORT"] == "xhigh",
              "ce que l'environnement ne dit pas, le fichier le dit")
@@ -106,7 +106,7 @@ async def principal():
     # Le vrai chemin, celui qu'emprunte une conversation neuve : on pose un fichier, on
     # importe config dans un interpréteur à part, et on lui demande ce qu'il a retenu.
     with tempfile.TemporaryDirectory() as d:
-        chemin = _fichier({"modele": "claude-sonnet-5", "effort": "high",
+        chemin = _fichier({"modele": "claude-sonnet-5-6", "effort": "high",
                            "ecoute_min": 3.0, "permission": "acceptEdits"}, d)
         milieu = dict(os.environ, VOIX_REGLAGES=str(chemin))
         for variable in reglages.VARIABLES.values():
@@ -122,7 +122,7 @@ async def principal():
             dire(False, f"config.py n'a pas démarré : {erreur.decode()[-400:]}")
         else:
             vu = json.loads(sortie.decode().strip().splitlines()[-1])
-            dire(vu["modele"] == "claude-sonnet-5",
+            dire(vu["modele"] == "claude-sonnet-5-6",
                  "une conversation neuve démarre sur le modèle réglé dans le tableau")
             dire(vu["effort"] == "high", "… et sur son niveau d'effort")
             dire(vu["ecoute"] == 3.0, "… et sur son délai d'envoi")
@@ -146,11 +146,11 @@ async def principal():
         base = f"http://127.0.0.1:{t.port}"
         async with aiohttp.ClientSession() as http:
             async with http.post(f"{base}/commande",
-                                 json={"cmd": "modele", "cle": "claude-opus-5"}) as r:
+                                 json={"cmd": "modele", "cle": "claude-opus-5-6"}) as r:
                 corps = await r.json()
             dire(r.status == 200 and corps.get("recu") is True,
                  "un ordre envoyé en HTTP est accepté et accusé")
-            dire(recus == [("modele", {"cle": "claude-opus-5"})],
+            dire(recus == [("modele", {"cle": "claude-opus-5-6"})],
                  f"… et arrive à l'agent tel quel, sans le champ « cmd » → {recus}")
 
             async with http.post(f"{base}/commande", json={"cle": "opus"}) as r:
@@ -172,14 +172,46 @@ async def principal():
 
     print("\n=== TF — le parcours complet : je règle, une session neuve obéit ===")
     with tempfile.TemporaryDirectory() as d:
-        chemin = _fichier({"modele": "claude-haiku-4-5"}, d)
+        chemin = _fichier({"modele": "claude-haiku-5-5"}, d)
         reglages.FICHIER = chemin
-        dire(reglages.lire()["modele"] == "claude-haiku-4-5",
+        dire(reglages.lire()["modele"] == "claude-haiku-5-5",
              "le fichier écrit par le tableau se relit sans traduction")
         # Puis je change d'avis, sans rien relancer : le tableau réécrit, la lecture suit.
-        _fichier({"modele": "claude-opus-5"}, d)
-        dire(reglages.lire()["modele"] == "claude-opus-5",
+        _fichier({"modele": "claude-opus-5-6"}, d)
+        dire(reglages.lire()["modele"] == "claude-opus-5-6",
              "le réglage suivant remplace le précédent, il ne s'y ajoute pas")
+
+        # Le 23 décembre 2026, Opus 5.6 et Sonnet 5.6 sont devenus le défaut du plan et
+        # Fable est passé en 5.2 : toute la liste a changé d'identifiant d'un coup. Ce qui
+        # serait cassé pour moi sans ce repli : mon fichier de réglages porte encore
+        # « claude-opus-5 », le sélecteur ne le reconnaît plus, et changer de modèle ne
+        # fait plus rien — sans un mot, parce qu'un modèle inconnu rend "".
+        import config
+        for ancien_nom, attendu in (("claude-opus-5", "opus"), ("claude-opus-5-5", "opus"),
+                                    ("claude-fable-5-1", "fable"),
+                                    ("claude-sonnet-5", "sonnet"),
+                                    ("claude-haiku-4-5", "haiku")):
+            dire(config.cle_du_modele(ancien_nom) == attendu,
+                 f"« {ancien_nom} », rangé avant la bascule, se comprend encore")
+        dire(config.cle_du_modele("claude-opus-5-6") == "opus",
+             "et le nom d'aujourd'hui, évidemment")
+        dire(config.cle_du_modele("claude-invente-9") == "claude-invente-9",
+             "ce qu'on ne connaît pas n'est pas traduit en douce vers un modèle au hasard")
+        dire(config.cle_de_modele_hors_forfait("claude-fable-5-1"),
+             "un ancien nom de Fable bute encore sur la règle des crédits")
+
+        # Comprendre ne suffit pas : le worker COMPARE l'identifiant demandé à WORKER_MODEL.
+        # Avec un ancien nom en base, redemander Opus posait un modèle « différent de la
+        # base », donc temporaire, donc rendu à la fin du tour — pour un modèle où l'on
+        # était déjà. Ce qui serait cassé pour moi : « reste sur Opus » ne resterait pas.
+        import subprocess
+        hors = dict(os.environ, VOIX_WORKER_MODEL="claude-opus-5")
+        vu = subprocess.run([sys.executable, "-c",
+                             "import config; print(config.WORKER_MODEL)"],
+                            cwd=str(Path(__file__).parent), env=hors,
+                            capture_output=True, text=True).stdout.strip()
+        dire(vu == "claude-opus-5-6",
+             f"un ancien nom posé dans l'environnement est traduit dès l'import : {vu!r}")
 
     print(f"\n{'TOUT VERT' if ok else 'DES ECHECS'}")
     return 0 if ok else 1

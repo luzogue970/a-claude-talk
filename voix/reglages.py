@@ -9,7 +9,7 @@ leur port — c'est ce qui rend le changement immediat au lieu de « a la procha
 
 La regle de priorite est celle des secrets, et pour la meme raison : **une variable
 d'environnement posee a la main gagne toujours sur le fichier**. Lancer une session a part
-avec `VOIX_WORKER_MODEL=claude-haiku-4-5 voix/agent.py ...` doit marcher sans toucher au
+avec `VOIX_WORKER_MODEL=claude-haiku-5-5 voix/agent.py ...` doit marcher sans toucher au
 reglage general, et sans que le reglage general l'ecrase une seconde plus tard.
 
 Ce que ce fichier ne contient jamais : une cle, un jeton, un mot de passe. Les secrets
@@ -25,7 +25,7 @@ FICHIER = Path(os.environ.get("VOIX_REGLAGES")
                or Path.home() / ".config" / "claude-talk" / "reglages.json")
 
 # cle du fichier -> variable d'environnement correspondante. Les valeurs sont celles que la
-# variable attend, telles quelles : le modele s'ecrit « claude-opus-5 » et non « opus ».
+# variable attend, telles quelles : le modele s'ecrit « claude-opus-5-6 » et non « opus ».
 # Stocker la cle courte aurait oblige ce module a embarquer la table des modeles, donc a la
 # tenir a jour en double de config.MODELES — et une table en double finit toujours par
 # diverger. config.cle_du_modele() fait la traduction inverse la ou on en a besoin.

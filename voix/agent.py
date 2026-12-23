@@ -2278,7 +2278,7 @@ async def entrypoint(ctx: JobContext):
                     pass
                 raise
         elif nom == "modele":
-            # « opus » depuis la page, « claude-opus-5 » depuis le tableau de bord : les
+            # « opus » depuis la page, « claude-opus-5-6 » depuis le tableau de bord : les
             # reglages generaux stockent l'identifiant, parce que c'est lui que
             # VOIX_WORKER_MODEL attend. cle_du_modele rend la cle courte et laisse passer
             # ce qu'elle ne reconnait pas, donc une seule ligne suffit a accepter les deux.

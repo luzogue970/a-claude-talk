@@ -97,7 +97,7 @@ def le_couple_qui_vide_le_compte_est_nomme():
     refus = config.refus_du_couple("fable", "ultracode")
     dire(bool(refus), "le couple est refusé")
     dire("crédits" in refus, "le refus dit POURQUOI — sinon on le prend pour une panne")
-    dire(config.refus_du_couple("claude-fable-5-1", "ultracode") == refus,
+    dire(config.refus_du_couple("claude-fable-5-2", "ultracode") == refus,
          "refusé aussi sous son identifiant complet : les réglages généraux l'écrivent ainsi")
 
     print("\n=== tout le reste passe : on refuse un couple, pas un modèle ===")
@@ -125,12 +125,12 @@ def au_demarrage_la_session_s_ouvre_quand_meme():
     base = dict(os.environ)
     base.pop("VOIX_WORKER_MODEL", None)
     base.pop("VOIX_WORKER_EFFORT", None)
-    pire = dict(base, VOIX_WORKER_MODEL="claude-fable-5-1", VOIX_WORKER_EFFORT="ultracode")
+    pire = dict(base, VOIX_WORKER_MODEL="claude-fable-5-2", VOIX_WORKER_EFFORT="ultracode")
     dire(lance(pire) == "xhigh",
          "Fable + ultracode au lancement : l'effort redescend à très élevé, la session s'ouvre")
-    garde = dict(base, VOIX_WORKER_MODEL="claude-opus-5", VOIX_WORKER_EFFORT="ultracode")
+    garde = dict(base, VOIX_WORKER_MODEL="claude-opus-5-6", VOIX_WORKER_EFFORT="ultracode")
     dire(lance(garde) == "ultracode", "ultracode sur Opus au lancement n'est pas touché")
-    autre = dict(base, VOIX_WORKER_MODEL="claude-fable-5-1", VOIX_WORKER_EFFORT="max")
+    autre = dict(base, VOIX_WORKER_MODEL="claude-fable-5-2", VOIX_WORKER_EFFORT="max")
     dire(lance(autre) == "max", "Fable au maximum n'est pas touché non plus")
 
 

@@ -60,7 +60,7 @@ async def un_tour(dossier: str, tampon: int | None) -> tuple[str, int]:
     import config
 
     options = ClaudeAgentOptions(
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         cwd=dossier,
         cli_path=config.claude_binary(),
         permission_mode="bypassPermissions",

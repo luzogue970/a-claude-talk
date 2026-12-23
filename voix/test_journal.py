@@ -69,7 +69,7 @@ def un_projet_renomme_garde_son_vrai_nom(boite):
          "une premiere ligne trop longue est un paragraphe, pas un nom")
 
     # Et le contrat jusqu'a la LISTE : c'est la qu'on lit le nom, et c'est la qu'il etait faux.
-    c = journal.Conversation("insnap", "claude-opus-5", "high", chemin=str(vieux))
+    c = journal.Conversation("insnap", "claude-opus-5-6", "high", chemin=str(vieux))
     c.note_session("sess-halo")
     c.tour_utilisateur("ou en est l'inscription ?")
     c.tour_claude("elle passe.")
@@ -96,7 +96,7 @@ def principal():
         ("ailleurs", "/a/rien"),
     ]
     for nom, chemin in lieux:
-        c = journal.Conversation(nom, "claude-opus-5", "xhigh", chemin=chemin)
+        c = journal.Conversation(nom, "claude-opus-5-6", "xhigh", chemin=chemin)
         c.note_session(f"sess-{nom}")
         c.tour_utilisateur("x")
         c.tour_claude("y")
@@ -163,7 +163,7 @@ def principal():
     # comptait mal.
     print("\n=== une ligne par conversation, pas par lancement ===")
     for i in range(3):
-        c = journal.Conversation("repris", "claude-opus-5", "xhigh", chemin="/a/projet/repris")
+        c = journal.Conversation("repris", "claude-opus-5-6", "xhigh", chemin="/a/projet/repris")
         c.note_session("sess-partagee")          # LA MEME session, trois lancements
         c.tour_utilisateur(f"question {i}")
         c.tour_claude("reponse")
@@ -189,7 +189,7 @@ def principal():
     # tour_claude et pas seulement tour_utilisateur : c'est la reponse qui declenche
     # l'indexation, une question restee sans reponse n'est indexee qu'a la fermeture.
     for nom in ("anonyme-a", "anonyme-b"):
-        c = journal.Conversation(nom, "claude-opus-5", "xhigh", chemin="/a/projet/anon")
+        c = journal.Conversation(nom, "claude-opus-5-6", "xhigh", chemin="/a/projet/anon")
         c.tour_utilisateur("x")
         c.tour_claude("y")
         time.sleep(0.01)
@@ -234,7 +234,7 @@ def principal():
     # La liste nommait les conversations d'apres le dossier : quatre sur le meme projet
     # s'appelaient toutes pareil. Un titre dit le sujet, une fois pour toutes.
     print("\n=== le titre nomme le sujet, et ne change plus ===")
-    c = journal.Conversation("titre-test", "claude-opus-5", "xhigh", chemin="/a/projet/t")
+    c = journal.Conversation("titre-test", "claude-opus-5-6", "xhigh", chemin="/a/projet/t")
     c.note_session("sess-titre")
     c.tour_utilisateur("refonds le parcours d'inscription")
     c.tour_claude("c'est parti")
@@ -260,7 +260,7 @@ def principal():
 
     # Une reprise sans titre garde celui sous lequel on connait la conversation.
     time.sleep(0.01)
-    c2 = journal.Conversation("titre-test", "claude-opus-5", "xhigh", chemin="/a/projet/t")
+    c2 = journal.Conversation("titre-test", "claude-opus-5-6", "xhigh", chemin="/a/projet/t")
     c2.note_session("sess-titre")
     c2.tour_utilisateur("continue")
     c2.tour_claude("ok")

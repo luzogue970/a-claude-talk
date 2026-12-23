@@ -83,7 +83,7 @@ async def changer_effort_sans_sdk(w, cle):
 def l_etat_dit_le_couple_courant():
     import config
     print("\n=== le couple courant se décrit en un seul endroit ===")
-    e = config.etat_modeles("claude-fable-5-1")
+    e = config.etat_modeles("claude-fable-5-2")
     dire(e["actuel"] == "fable", f"un identifiant complet devient sa clé courte ({e['actuel']})")
     dire(config.etat_modeles("fable")["actuel"] == "fable",
          "une clé courte reste elle-même — les deux formes circulent")
@@ -110,7 +110,7 @@ def l_etat_dit_le_couple_courant():
     print("\n=== le réglage de DÉPART voyage à côté du réglage courant ===")
     dire(e["defaut"] == config.cle_du_modele(config.WORKER_MODEL),
          f"l'état des modèles dit sur quoi la session a démarré ({e['defaut']})")
-    dire(config.etat_modeles("claude-fable-5-1")["defaut"] == e["defaut"],
+    dire(config.etat_modeles("claude-fable-5-2")["defaut"] == e["defaut"],
          "et ce défaut ne bouge pas quand le modèle courant change")
     dire(f["defaut"] == config.WORKER_EFFORT,
          f"l'état des efforts aussi ({f['defaut']})")
