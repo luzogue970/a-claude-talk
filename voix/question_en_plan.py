@@ -51,6 +51,16 @@ _MARQUEURS = re.compile("|".join(MARQUEURS), re.IGNORECASE)
 _RHETORIQUE = re.compile(r"^\s*(parce\s+qu|car\b|oui\b|non\b|eh bien\b|la r[ée]ponse\b)",
                          re.IGNORECASE)
 
+# Une retouche PROPOSEE sur un travail deja livre : « dis-moi si c'est trop severe, et je
+# l'ajuste ». Ne rien repondre est une reponse — ca convient. Le 23 decembre 2026, cette
+# phrase-la a retenu dans la file un lot valide depuis le tableau, conversation au repos,
+# jusqu'a ce qu'elle soit fermee : personne ne savait qu'on attendait quelque chose.
+# Etroit expres : il faut le « si », et un verbe de RETOUCHE. « Dis-moi si tu preferes A,
+# et je continue » attend vraiment — le travail est arrete dessus.
+_RETOUCHE = re.compile(
+    r"\bdis-?\s?moi si\b.*(\bet|,)\s+je\s+(te\s+)?(l'|les?\s+|la\s+)?"
+    r"(ajust|corrig|rectifi|adapt|modifi|chang|r[èe]gl|assoupli|durci)", re.IGNORECASE)
+
 # Ce qui suit la question sans l'annuler. Au-dela, la question n'est plus ce sur quoi la
 # reponse se termine : elle a ete reglee, ou c'etait une transition.
 QUEUE_MAX = 220
@@ -108,6 +118,8 @@ def question_posee(texte: str) -> str | None:
         porte = ph.rstrip().endswith("?") or bool(_MARQUEURS.search(ph))
         if not porte:
             continue
+        if _RETOUCHE.search(ph) and not ph.rstrip().endswith("?"):
+            continue                      # une offre, pas une question : le silence y repond
         suite = " ".join(phrases[i + 1:]).strip()
         if _RHETORIQUE.match(suite):
             continue                      # elle repond elle-meme : rien ne nous est demande

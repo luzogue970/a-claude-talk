@@ -164,6 +164,11 @@ def tu_blocage():
          "y compris quand la question vient juste d'être écrite, avant que l'état soit posé")
     dire(v._file_blocage("c'est fait, les 1342 tests passent.") == "",
          "une réponse ordinaire ne retient rien")
+    # 23 decembre 2026 : cette fin de reponse a retenu un lot valide depuis le tableau. La
+    # conversation, au repos, a ete refermee dessus, et le lot n'est jamais parti.
+    dire(v._file_blocage("C'est en place. Les 150 millisecondes sont mon choix : dis-moi si "
+                         "c'est trop sévère ou trop souple, et je l'ajuste.") == "",
+         "une retouche proposée non plus : la tâche suivante part sans attendre ma réponse")
 
     v.worker._mur_annonce = True
     dire("quota" in v._file_blocage(),

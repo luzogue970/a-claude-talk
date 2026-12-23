@@ -57,6 +57,28 @@ def une_question_en_clair_se_voit():
         dire(bool(q), f"question reperee dans : {t.splitlines()[-1][:52]!r} -> {q!r}")
 
 
+def une_retouche_proposee_n_attend_rien():
+    print("\nune retouche proposee sur un travail livre ne retient rien")
+    for t in [
+        # La phrase exacte qui a retenu le lot de piano le 23 decembre 2026.
+        "Les 4752 vérifications passent, mais **je n'ai pas essayé sur ton vrai piano**. "
+        "Les 150 millisecondes sont mon choix : dis-moi si c'est trop sévère ou trop "
+        "souple, et je l'ajuste.",
+        "C'est livré. Dis-moi si la couleur te gêne, je la change.",
+        "C'est en ligne. Dis-moi si c'est trop lent et je règle la vitesse.",
+    ]:
+        dire(question_posee(t) is None, f"le silence y repond : {t[-48:]!r}")
+    print("\nmais un travail ARRETE sur ma reponse attend toujours")
+    for t in [
+        "Dis-moi si tu préfères A ou B, et je continue.",
+        "Dis-moi si je peux pousser.",
+        "Dis-moi laquelle garder, et je corrige l'autre.",
+        "Dis-moi si c'est trop sévère, et je l'ajuste. Je pousse maintenant ?",
+        "Dis-moi si ça va, et je l'ajuste ?",
+    ]:
+        dire(bool(question_posee(t)), f"ca attend : {t[-48:]!r}")
+
+
 def une_question_rhetorique_ne_compte_pas():
     print("\nune question a laquelle Claude repond lui-meme n'attend rien de moi")
     dire(question_posee(
@@ -176,6 +198,7 @@ def la_conversation_se_souvient_qu_elle_attend():
 def principal():
     un_compte_rendu_n_attend_rien()
     une_question_en_clair_se_voit()
+    une_retouche_proposee_n_attend_rien()
     une_question_rhetorique_ne_compte_pas()
     un_point_d_interrogation_dans_du_code_n_est_pas_une_question()
     une_question_au_milieu_ne_suffit_pas()
