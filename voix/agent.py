@@ -533,8 +533,18 @@ class Voix(Agent):
         # puis dicter laissait une ligne « toi » identique a un message sans piece jointe :
         # rien a l'ecran ne distinguait « les photos sont parties » de « elles ont ete
         # oubliees en route », et c'est precisement la question qu'on se pose.
+        #
+        # `a_la_suite` dit que ce message sort de la file. Il part sans aucun geste, parfois
+        # une demi-heure apres avoir ete ecrit : sans la mention, on relit le fil en se
+        # demandant pourquoi un tour a demarre tout seul. Il se reconnait a son TEXTE, pas a
+        # un drapeau : une phrase dictee entre le depart et ici prendrait le drapeau d'un autre.
+        en_route = self._file_en_route
+        a_la_suite = bool(en_route) and (en_route.get("texte") or "").strip() == texte
+
         def vu(jointes: list[str] | None = None):
-            self._voir("toi", texte=texte, tape=tape, jointes=list(jointes or []) or None)
+            suite = {"a_la_suite": True} if a_la_suite else {}
+            self._voir("toi", texte=texte, tape=tape,
+                       jointes=list(jointes or []) or None, **suite)
 
         # Une question en attente capte la phrase entiere, telle quelle : contrairement a
         # une permission, il n'y a rien a interpreter — « plutot la deuxieme, mais garde

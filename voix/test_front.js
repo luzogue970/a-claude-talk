@@ -32,6 +32,10 @@ function elem(nom) {
     disabled: false, hidden: false, placeholder: "", style: {}, children: [],
     dataset: {}, _q: {},
     appendChild(c) { this.children.push(c); return c; },
+    insertBefore(c, r) {
+      const i = this.children.indexOf(r);
+      this.children.splice(i < 0 ? this.children.length : i, 0, c); return c;
+    },
     append(...cs) { for (const c of cs) this.children.push(c); },
     // Les panneaux de la page se dessinent en posant innerHTML, puis rebranchent leurs
     // gestionnaires avec querySelectorAll("[data-...]"). Le talon rendait [] pour tout

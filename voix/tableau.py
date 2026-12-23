@@ -311,7 +311,8 @@ class Tableau:
         # ce qu'on perdait : un flux tronque peut rendre une page qui ne dit plus de quoi
         # on parlait.
         self.dernier_echange: dict = {"question": "", "reponse": "",
-                                      "hq": "", "hr": "", "rid": "", "ancienne": False}
+                                      "hq": "", "hr": "", "rid": "", "ancienne": False,
+                                      "a_la_suite": False}
         # Une file bornee par client, servie par un seul ecrivain. La version precedente
         # creait une tache asyncio PAR evenement et PAR client, sans jamais les attendre :
         # sur une session de deux jours avec des deltas de reflexion, ca faisait des dizaines
@@ -365,7 +366,8 @@ class Tableau:
         # L'echange retenu part avec : il appartient a la conversation qu'on quitte, et le
         # rappeler au-dessus de la nouvelle ferait croire qu'on y a deja parle.
         self.dernier_echange = {"question": "", "reponse": "", "hq": "", "hr": "",
-                                "rid": "", "ancienne": False}
+                                "rid": "", "ancienne": False,
+                                "a_la_suite": False}
 
     def _noter_echange(self, e: dict):
         """Retenir la question posee et la reponse ecrite depuis.
@@ -379,7 +381,8 @@ class Tableau:
         if genre == "toi":
             self.dernier_echange = {"question": texte[:ECHANGE_MAX], "reponse": "",
                                     "hq": e.get("h", ""), "hr": "",
-                                    "rid": "", "ancienne": False}
+                                    "rid": "", "ancienne": False,
+                                    "a_la_suite": bool(e.get("a_la_suite"))}
         elif genre == "texte" and texte:
             deja = self.dernier_echange["reponse"]
             if deja and not e.get("suite"):
@@ -413,7 +416,8 @@ class Tableau:
         if q and place < 0:
             rappels.append({"genre": "toi", "texte": q, "t": 0.0,
                             "h": self.dernier_echange.get("hq", ""),
-                            "tape": True, "rappel": True})
+                            "tape": True, "rappel": True,
+                            "a_la_suite": self.dernier_echange.get("a_la_suite", False)})
         apres = passe[place + 1:] if place >= 0 else passe
         if r and not any(e.get("genre") == "texte" for e in apres):
             rappels.append({"genre": "texte", "texte": r, "t": 0.0,
@@ -2479,6 +2483,9 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 #saisie.a-gestes{padding-right:48px}
 #saisie.a-gestes-2{padding-right:86px}
 .g-toi .tape{color:var(--faible);font-size:11px;margin-right:5px}
+/* Sous le message, comme le « distribué » d'une messagerie : il se lit quand on le cherche. */
+.g-toi .parti-suite{display:block;margin-top:6px;color:var(--faible);font-size:13px;
+  line-height:1.35;text-align:right}
 /* ── La forme d'un message ────────────────────────────────────────────────────────────
    C'etait une grille a quatre colonnes fixes — heure, GENRE EN CAPITALES, pastille,
    texte — avec un trait sous chaque ligne. C'est la grammaire d'un fichier de log, et
@@ -4191,8 +4198,12 @@ function corps(e) {
               + `<img src="${ech(urlJointe(c))}" alt="${ech(nomDeChemin(c))}" loading="lazy"></a>`).join("")
           + `<span class="combien">&#128206; ${ech(combien)}</span></span>`
         : "";
+      // Sorti de la file : personne n'a rien touché à cet instant, et la ligne arrive entre une
+      // réponse et un travail qui démarre seul. Le dire là, c'est ce qui rend le fil lisible.
+      const suite = e.a_la_suite
+        ? `<span class="parti-suite">⏭ envoyé à la suite</span>` : "";
       return (e.tape ? `<span class="tape" title="écrit au clavier">⌨</span>` : "")
-        + ech(e.texte) + vignettes;
+        + ech(e.texte) + vignettes + suite;
     }
     case "micro":
       return e.actif ? "micro rouvert" : "micro coupé — il ne t'entend plus";
@@ -4623,7 +4634,10 @@ function porterRid(ligne, rid) {
   if (!ligne || !rid) return;
   if (!ligne.rids) ligne.rids = [];
   if (!ligne.rids.includes(rid)) ligne.rids.push(rid);
-  if (!lignesRid.has(rid)) lignesRid.set(rid, ligne);
+  // Une étape cède sa place à la bulle qui raconte vraiment la réponse. Sans ça, chaque
+  // morceau du débrief retrouvait l'étape au lieu de sa bulle, et en ouvrait une de plus.
+  const tenue = lignesRid.get(rid);
+  if (!tenue || (tenue.estEtape && !ligne.estEtape)) lignesRid.set(rid, ligne);
 }
 
 // Une reponse, une bulle, une ecoute.
@@ -4697,6 +4711,15 @@ function planifierMd(ligne) {
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(faire);
   else setTimeout(faire, 16);
+}
+
+// Le premier message de l'utilisateur posé après cette ligne : là où son tour s'arrête.
+function debutDuTourSuivant(ligne) {
+  const lignes = [...flux.children];
+  for (let i = lignes.indexOf(ligne) + 1; i > 0 && i < lignes.length; i++) {
+    if (lignes[i].dataset.g === "toi") return lignes[i];
+  }
+  return null;
 }
 
 function ajouter(e) {
@@ -4818,11 +4841,16 @@ function ajouter(e) {
       + (AGREGE.has(e.genre) || e.genre === "partiel"
          ? `<span class="propos">${corps(e)}</span>` : corps(e))
       + `</div>`;
-    ligne.tour = numTour;
+    // Un débrief se dit APRÈS le départ du message qui attendait à la suite. S'il lui faut sa
+    // propre bulle, elle va avec la réponse qu'il raconte : posée en bas, elle s'intercale
+    // entre mon message et le travail qui le suit, et repousse mon message hors de l'écran.
+    const racontee = e.genre === "voix" && e.id && e.reponse ? lignesRid.get(e.reponse) : null;
+    const avant = racontee && racontee.tour < numTour ? debutDuTourSuivant(racontee) : null;
+    ligne.tour = avant ? racontee.tour : numTour;
     if (e.genre === "voix") { ligne.idVoix = e.id || null; ligne.estInterjection = !e.id; }
     if (e.genre === "texte") ligne.brutMd = e.texte || "";
-    flux.appendChild(ligne);
-    dernier = ligne;
+    if (avant) flux.insertBefore(ligne, avant);
+    else { flux.appendChild(ligne); dernier = ligne; }
     cible = ligne;
     if (e.genre === "texte") { ligneEcrit = ligne; ligneReponse = ligne; }
     nouvelle = true;

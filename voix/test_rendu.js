@@ -512,6 +512,33 @@ setTimeout(async () => {
     };
   }
 
+  // --- mon message parti de la file, avec le bilan d avant qui se dit apres lui --------
+  {
+    const mots = "Passe ensuite au panneau des quotas, et verifie qu il tient sur le telephone. ";
+    [{ genre: "texte", texte: "Le bandeau est en place. ".repeat(20), rid: "rs1", suite: true },
+     { genre: "tour", actions: 2, texte: "" },
+     { genre: "toi", texte: mots.repeat(3), tape: true, a_la_suite: true },
+     { genre: "travail", actif: true },
+     { genre: "voix", texte: "c'est parti." },
+     { genre: "voix", texte: "Le bandeau, dit. ".repeat(30), id: "ZS", reponse: "rs1", suite: true },
+     { genre: "outil", nom: "Read", cible: "quotas.py", id: "os1" },
+    ].forEach((e, i) => recevoir(Object.assign({ n: 951 + i, h: "14:35:00" }, e)));
+    await poser();
+    const moi = [...document.querySelectorAll(".ev.g-toi")].pop();
+    const m = moi.querySelector(".parti-suite"), c = moi.querySelector(".corps");
+    const travail = [...document.querySelectorAll(".ev.g-outil")].pop();
+    const R = moi.getBoundingClientRect(), T = travail.getBoundingClientRect();
+    const M = m ? m.getBoundingClientRect() : null;
+    releve.suite = {
+      mot: m ? m.textContent.trim() : "", px: m ? parseFloat(cs(m).fontSize) : 0,
+      lignes: m ? Math.round(M.height / parseFloat(cs(m).lineHeight)) : 0,
+      encre: m ? cs(m).color : "", fond: cs(moi).backgroundColor,
+      dedans: !!M && M.left >= R.left && M.right <= R.right && M.bottom <= R.bottom,
+      sous: M ? Math.round(M.top - c.getBoundingClientRect().top) : 0,
+      hauteur: Math.round(R.height), ecart: Math.round(T.top - R.bottom), vue: innerHeight,
+    };
+  }
+
   // --- l en-tete repliee : ce qui survit au defilement ------------------------------
   // Sur telephone, la classe compact arrive des 160 px de defilement, c est-a-dire des
   // qu on entre dans une conversation. Tout ce qu elle emporte est, en pratique, absent.
@@ -1334,6 +1361,19 @@ if (r.liaison) {
     const [h, l] = [clarte(x), clarte(y)].sort((p, q) => q - p);
     return (h + 0.05) / (l + 0.05);
   };
+  // Mon message parti de la file. Avant le 23 decembre 2026, 755 px de bilan le separaient du
+  // travail qu'il venait de lancer : on voyait Claude finir, puis repartir sans raison.
+  for (const [ou, x] of [["au large", r.suite], ["sur téléphone", rt.suite]]) {
+    dire(!!x && /envoyé à la suite/.test(x.mot) && x.px >= 13 && x.lignes === 1,
+         `${ou} : « ${x && x.mot} » se lit sous mon message, sur une ligne `
+         + `(${x && x.px} px, ${x && x.lignes} ligne)`);
+    dire(!!x && x.dedans && x.sous > 20 && contraste(x.encre, x.fond) >= 4.5,
+         `${ou} : dans la bulle, sous le texte, assez contrasté `
+         + `(${x && contraste(x.encre, x.fond).toFixed(1)})`);
+    dire(!!x && x.ecart >= 0 && x.hauteur + x.ecart < x.vue / 2,
+         `${ou} : mon message et le travail qu'il lance tiennent ensemble à l'écran `
+         + `(${x && x.hauteur} px de message, ${x && x.ecart} px avant le travail)`);
+  }
   dire(r.ecoutees && rt.ecoutees, "les trois allures d'une réponse ont été mesurées");
   for (const [ou, x] of [["au large", r.ecoutees], ["sur téléphone", rt.ecoutees]]) {
     if (!x) continue;

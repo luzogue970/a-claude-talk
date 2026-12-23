@@ -608,6 +608,87 @@ async def tf_mettre_a_jour_pendant_un_tour():
          "au démarrage, la file est relue puis relancée")
 
 
+# ======================================================================================
+# Ce que je vois dans le fil quand mon message part tout seul
+# ======================================================================================
+# 23 décembre 2026 : « j'ai une réponse que je peux écouter, et ensuite directement le truc
+# repart — je n'ai même pas la partie moi, avec le message envoyé. »
+def agent_qui_parle(sid="fil"):
+    """Un agent dont la session rend la parole au vrai `llm_node`, comme LiveKit le fait."""
+    v = agent_nu(sid=sid)
+    v.conv = v.quota = None
+    recus = []
+
+    async def envoyer(texte):
+        recus.append(texte)
+
+    async def effort(_):
+        pass
+
+    v.worker.envoyer = envoyer
+    v._ajuster_effort = effort
+    v._solder_propositions = lambda _t: None
+    v._garder_question = lambda *_a: None
+    return v, recus
+
+
+async def dire_a(v, texte):
+    class Message:
+        role = "user"
+        text_content = texte
+
+    class Contexte:
+        items = [Message()]
+
+    return [p async for p in v.llm_node(Contexte(), None, None)]
+
+
+async def ti_ma_ligne_dans_le_fil():
+    print("\n=== TI : le message qui part de la file a SA ligne, et elle dit d'où il vient ===")
+    v, recus = agent_qui_parle()
+    v.file_ajouter("  passe au panneau des quotas ")
+    await v.file_partir("voilà, le bandeau est en place.")
+    await dire_a(v, v._session_directe.envoyes[0][0].strip())
+    toi = etats(v, "toi")
+    dire(len(toi) == 1 and toi[0]["texte"] == "passe au panneau des quotas",
+         f"mon message est dans le fil, une fois, en entier : {toi}")
+    dire(bool(toi) and toi[0].get("a_la_suite") is True, "avec la marque « à la suite »")
+    dire(recus == ["passe au panneau des quotas"], "et Claude l'a reçu")
+
+    await dire_a(v, "et maintenant autre chose")
+    dire("a_la_suite" not in etats(v, "toi")[-1],
+         "le message suivant, tapé normalement, ne porte pas la mention")
+
+    v, _ = agent_qui_parle(sid="croise")
+    v.file_ajouter("range les imports")
+    await v.file_partir()
+    await dire_a(v, "attends, une seconde")
+    dire("a_la_suite" not in etats(v, "toi")[-1],
+         "une phrase dictée pile au moment du départ ne prend pas la mention d'un autre")
+
+    v, recus = agent_qui_parle(sid="ordre")
+    v._executer = lambda *_a: asyncio.sleep(0, "d'accord")
+    v.file_ajouter("coupe le micro")
+    await v.file_partir()
+    await dire_a(v, "coupe le micro")
+    dire(recus == [] and etats(v, "toi")[-1].get("a_la_suite") is True,
+         "un ordre local mis à la suite a sa ligne marquée, lui aussi")
+
+
+async def ti_relu_au_retour():
+    print("\n=== TI : téléphone verrouillé au moment du départ ===")
+    from tableau import Tableau
+    t = Tableau(port=7899, ouvrir=False)
+    t.publier("toi", texte="la suite, partie sans moi", a_la_suite=True)
+    t.publier("texte", texte="voilà.", rid="msg_1")
+    rappel = [e for e in t._rappels([]) if e["genre"] == "toi"]
+    dire(bool(rappel) and rappel[0].get("a_la_suite") is True,
+         "le rappel du dernier échange garde la mention quand le flux a été tronqué")
+    t.publier("toi", texte="tapé à la main")
+    dire(not [e for e in t._rappels([]) if e.get("a_la_suite")],
+         "et ne la colle pas au message d'après")
+
+
 async def principal():
     tu_ajouter_retirer_vider()
     tu_plafond()
@@ -629,6 +710,8 @@ async def principal():
     await ti_longue_fermeture()
     await ti_maj_devant_la_file()
     await tf_mettre_a_jour_pendant_un_tour()
+    await ti_ma_ligne_dans_le_fil()
+    await ti_relu_au_retour()
     print(f"\n{'TOUT VERT' if ok else 'DES ECHECS'}")
     return 0 if ok else 1
 

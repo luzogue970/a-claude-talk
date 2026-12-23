@@ -5486,6 +5486,61 @@ function testerALaSuite() {
 }
 
 
+// ---- le message parti de la file se lit dans le fil --------------------------------------
+//
+// « J ai une reponse de Claude que je peux ecouter, et ensuite directement le truc repart. Je
+// n ai meme pas la partie moi, avec le message envoye. » Mesure sur cinq departs reels, le
+// 23 decembre 2026 : la ligne existait, mais le debrief de la reponse precedente se disait
+// apres elle et ouvrait sa propre bulle dessous — 755 px a 390 px de large. L ordre des
+// evenements ci-dessous est celui de ces departs.
+function testerFilDeLaSuite() {
+  titre('le message parti de la file : ma ligne, sa mention, puis le travail');
+  recevoir({ genre: 'vider' });
+  sockets.length = 0; brancher(); ouvrirSock();
+  // Le bilan chiffré (« tour ») est décoché par défaut ; un test d'avant a pu le cocher.
+  const vus = () => flux.children.filter(l => l.style.display !== 'none' && l.dataset.g !== 'tour')
+    .map(l => l.dataset.g);
+  const depart = (texte) => {
+    emettre({ genre: 'travail', actif: false });
+    emettre({ genre: 'tour', actions: 3, texte: '' });
+    emettre({ genre: 'file', total: 0, blocage: '', messages: [] });
+    emettre({ genre: 'ordre', texte: 'message mis à la suite — il part maintenant' });
+    emettre({ genre: 'toi', texte, tape: true, a_la_suite: true });
+    emettre({ genre: 'travail', actif: true });
+    emettre({ genre: 'voix', texte: "c'est parti." });
+  };
+  emettre({ genre: 'toi', texte: 'refais le bandeau', tape: true });
+  dire(!/parti-suite/.test(dernier.innerHTML), 'un message envoye a la main ne porte aucune mention');
+  emettre({ genre: 'travail', actif: true });
+  emettre({ genre: 'texte', texte: 'Le bandeau est en place.', suite: true, rid: 'msg_S1' });
+  depart('passe au panneau des quotas');
+  const moi = flux.children.filter(l => l.dataset.g === 'toi').pop();
+  dire(/passe au panneau des quotas/.test(moi.innerHTML) && /envoyé à la suite/.test(moi.innerHTML),
+       'le message parti tout seul a sa bulle, avec « envoye a la suite »');
+  emettre({ genre: 'voix', texte: 'Le bandeau, dit.', id: 'q1', reponse: 'msg_S1', suite: true });
+  emettre({ genre: 'outil', nom: 'Read', cible: 'quotas.py', id: 'oS' });
+  dire(vus().join(' ') === 'toi texte toi voix outil',
+       'je lis : ma demande, sa reponse, mon message a la suite, « c est parti », le travail ('
+       + vus().join(' ') + ')');
+
+  // Un tour qui finit sur un outil laisse une etape, et son debrief a alors sa propre bulle.
+  emettre({ genre: 'texte', texte: 'Je regarde.', suite: true, rid: 'msg_S2' });
+  emettre({ genre: 'outil', nom: 'Bash', cible: 'x', id: 'oS2' });
+  depart('et ensuite les imports');
+  const dernierAvant = dernier;
+  emettre({ genre: 'voix', texte: 'Le panneau, ', id: 'q2', reponse: 'msg_S2', suite: true });
+  emettre({ genre: 'voix', texte: 'dit.', id: 'q2', reponse: 'msg_S2', suite: true });
+  const lignes = flux.children;
+  const bilan = lignes.findIndex(l => l.idVoix === 'q2');
+  const mien = lignes.findIndex(l => /et ensuite les imports/.test(l.innerHTML));
+  dire(bilan > 0 && bilan < mien,
+       'un bilan dit en retard se range AVANT mon message : il parle de la reponse d avant');
+  dire(lignes.filter(l => l.idVoix === 'q2').length === 1 && dernier === dernierAvant,
+       'en une seule bulle, et ce qui arrive ensuite continue bien en bas du fil');
+  recevoir({ genre: 'vider' });
+}
+
+
 // ---- la croix et les fleches : deux gestes qui n existaient qu au clavier ----------------
 function testerGestesBarre() {
   titre('vider la barre, et revenir en arriere, au DOIGT');
@@ -5568,6 +5623,7 @@ function testerGestesBarre() {
       .then(testerCopie)
       .then(testerJointesVues)
       .then(testerALaSuite)
+      .then(testerFilDeLaSuite)
       .then(testerGestesBarre)
       .then(testerEcoutees)
       .then(testerVersionEnService)
