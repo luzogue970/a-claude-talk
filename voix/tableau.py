@@ -78,6 +78,10 @@ ETATS = frozenset({
     # Rejouee en simple evenement, chaque version successive de la file reviendrait
     # s'empiler a la reconnexion — on verrait trois fois le meme message.
     "file",
+    # Une mise a jour demandee, qui attend la fin du tour. Un ETAT : le tour peut durer
+    # vingt minutes, et la page rechargee entre-temps doit dire que c'est pris en compte —
+    # sinon on rappuie.
+    "maj",
     # La dictee retenue : ce qui attend dans la barre. Un ETAT, parce qu'une seule compte —
     # la derniere — et qu'elle doit etre vide une fois consommee. Rejouee comme un simple
     # evenement, chaque vieille dictee de l'historique revenait remplir la barre a la
@@ -1100,6 +1104,10 @@ class Tableau:
                 # Un message de plus serait rendu a la barre de la page, pas mis en file :
                 # qui envoie du dehors doit le savoir AVANT, il ne verrait pas la barre.
                 "pleine": bool((etat.get("file") or {}).get("pleine")),
+                # Ecrite sur le disque, donc retrouvee en rouvrant : qui ferme cette session
+                # pour la mettre a jour peut passer DEVANT la file. Le script du tableau s'y
+                # fie ; absent ou faux, il attend qu'elle se vide.
+                "durable": bool((etat.get("file") or {}).get("durable", True)),
                 # Vide quand rien ne la retient. Non vide, c'est une file qui ne partira
                 # PAS toute seule — une question de Claude, un mur de quota — et c'est
                 # l'information qui manquerait le plus de l'extérieur.
@@ -1442,8 +1450,11 @@ class Tableau:
                 f"lancé ? `pkill -f voix/agent.py`")
         # Le port REELLEMENT retenu, ecrit par celui qui le connait. Le lanceur ecrivait
         # celui qu'il avait demande : au moindre repli, le superviseur proxyfiait a cote.
+        # Mais seulement pour l'agent a qui ce fichier appartient : tout ce qu'une
+        # conversation lance herite de la variable. Le 23 decembre 2026, une suite de tests
+        # lancee depuis une conversation y ecrivait le port de ses tableaux d'essai.
         fichier_port = os.environ.get("VOIX_UI_PORTFILE")
-        if fichier_port:
+        if fichier_port and os.environ.get("VOIX_UI_PORT", str(demande)) == str(demande):
             try:
                 pathlib.Path(fichier_port).write_text(f"{self.port}\n", encoding="utf-8")
             except OSError as erreur:
@@ -5533,8 +5544,10 @@ function majFile() {
   const lignes = file.map((m, i) => {
     const img = m.images ? ` · ${m.images} image${m.images > 1 ? "s" : ""}` : "";
     const rang = file.length > 1 ? ` ${i + 1}/${file.length}` : "";
-    return `<div class="f"><span class="quoi">⏭ à la suite${rang}${img}</span>`
+    // Laissé par une longue fermeture : il ne partira pas seul, donc il offre de partir.
+    return `<div class="f"><span class="quoi">${m.retenu ? "⏸ gardé" : "⏭ à la suite"}${rang}${img}</span>`
       + `<span class="dit">${ech(m.texte || "")}</span>`
+      + (m.retenu ? `<button type="button" data-i="${i}" data-ordre="envoyer">envoyer</button>` : "")
       + `<button type="button" data-i="${i}" data-ordre="rendre">corriger</button>`
       + `<button type="button" data-i="${i}" data-ordre="jeter">jeter</button></div>`;
   });
@@ -6645,6 +6658,11 @@ function recevoir(e, etat = false) {
       file = e.messages || [];
       fileBlocage = e.blocage || "";
       majFile();
+      return;
+    }
+    if (e.genre === "maj") {
+      majVoulue = !!e.voulue;
+      majDeploiement(deploie);
       return;
     }
     if (e.genre === "travail") {
@@ -9372,12 +9390,14 @@ const ETATS = { listening: "écoute", thinking: "réfléchit", speaking: "parle"
 // comprise ou non, et rien ne le disait : on corrigeait, on relancait la page, on constatait
 // que « ca ne marche toujours pas ». La pastille repond a ca, et le bouton y remedie.
 let deploie = null;
+// Demandée, et en attente de la fin du tour. C'est l'agent qui le dit : partir et revenir
+// ne doit pas faire oublier qu'on a déjà appuyé.
+let majVoulue = false;
 
-// Prendre le code ecrit depuis. La conversation est reprise a l'identique de l'autre cote :
-// ce qui est perdu, c'est l'attente, pas le fil. On le dit avant plutot que de laisser
-// l'ecran se vider.
+// Prendre le code ecrit depuis. La conversation est reprise a l'identique de l'autre cote,
+// file comprise, et seulement quand elle a fini : l'agent repond par l'etat « maj ».
 function lancerMiseAJour(bouton) {
-  if (bouton) { bouton.disabled = true; bouton.textContent = "mise à jour en cours…"; }
+  if (bouton) { bouton.disabled = true; bouton.textContent = "mise à jour demandée…"; }
   envoyerCmd({ cmd: "redeployer" });
 }
 
@@ -9417,7 +9437,7 @@ function majDeploiement(d) {
   b.innerHTML = '<span class="pt"></span><span class="num"></span>'
     + '<span class="quand"></span>';
   b.querySelector(".num").textContent =
-    "v" + d.version + (retard ? " ↑" + retard : "");
+    "v" + d.version + (majVoulue ? " ⟳" : retard ? " ↑" + retard : "");
   // La date EST affichee, pas rangee derriere un clic. C'est la demande telle quelle :
   // « le jour et l'heure du deploiement, pour savoir si je suis sur la derniere ». Un
   // detail qu'il faut ouvrir pour voir est un detail qu'on ne consulte jamais.
@@ -9458,9 +9478,12 @@ function dessinerDeploiement() {
   if (!d.a_jour) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "maj";
-    b.textContent = "⟳ mettre à jour";
+    b.textContent = majVoulue
+      ? (debutTravail != null ? "mise à jour à la fin de ce tour" : "mise à jour en cours…")
+      : "⟳ mettre à jour";
+    b.disabled = majVoulue;
     b.title = "reprendre cette conversation sur la v" + d.version_disque
-      + " — le fil est repris, seule l'attente est perdue";
+      + " — dès qu'elle a fini, sans rien couper ; ce qui est à la suite part après";
     b.onclick = () => lancerMiseAJour(b);
     p.appendChild(b);
   }

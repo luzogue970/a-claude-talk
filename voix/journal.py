@@ -591,6 +591,53 @@ def question_en_attente(sid: str | None) -> dict | None:
     return _questions().get(sid) if sid else None
 
 
+# Ce qui attend « à la suite », un fichier par session. Sur le disque pour la raison des
+# questions juste au-dessus : la file ne vivait qu'en mémoire, et le 23 décembre 2026 une
+# mise à jour de la conversation piano a emporté avec le processus la consigne qui y
+# attendait, sans un mot. Un fichier par session, et non un registre commun : neuf agents
+# écrivent en même temps, et une relecture-réécriture partagée perdrait celle du voisin.
+ATTENTE = Path(os.environ.get("VOIX_ATTENTE") or RACINE / "attente")
+
+
+def _fichier_attente(sid: str | None) -> Path | None:
+    # L'identifiant devient un nom de fichier : tout ce qui n'en est pas un est refusé.
+    return ATTENTE / f"{sid}.json" if sid and re.fullmatch(r"[\w-]{1,80}", sid) else None
+
+
+def garder_file(sid: str | None, etat: dict | None) -> bool:
+    """Écrire ce qui attend dans cette session. `None` efface. Vrai si c'est à l'abri."""
+    fichier = _fichier_attente(sid)
+    if fichier is None:
+        return False
+    try:
+        if not etat:
+            fichier.unlink(missing_ok=True)
+            return True
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        # Écrit à côté puis renommé : tué au milieu, l'agent laisse l'ancienne version
+        # entière plutôt qu'une moitié de la nouvelle.
+        neuf = fichier.with_suffix(".neuf")
+        neuf.write_text(json.dumps(etat, ensure_ascii=False, indent=1, default=str),
+                        encoding="utf-8")
+        os.replace(neuf, fichier)
+        return True
+    except OSError:
+        log.warning("file d'attente non enregistree (%s)", sid, exc_info=True)
+        return False
+
+
+def file_gardee(sid: str | None) -> dict | None:
+    """Ce qui attendait dans cette session quand elle s'est fermée. None si rien."""
+    fichier = _fichier_attente(sid)
+    if fichier is None:
+        return None
+    try:
+        etat = json.loads(fichier.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return etat if isinstance(etat, dict) else None
+
+
 def poids_session(sid: str) -> int:
     """Ce que pese une conversation sur disque, en jetons de contexte. 0 si on ne sait pas.
 

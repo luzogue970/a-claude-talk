@@ -28,11 +28,18 @@ Dans les deux cas on reproduirait, par une autre porte, le dégât qu'elle corri
 
 import asyncio
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+# Avant tout import du projet : la file s'écrit sur le disque, et celle d'un test ne doit
+# jamais revenir dans une vraie conversation.
+BAC = tempfile.TemporaryDirectory(prefix="claude-talk-attente-")
+os.environ["VOIX_ATTENTE"] = BAC.name
 
 ok = True
 
@@ -44,10 +51,10 @@ def dire(bon, texte):
 
 
 class WorkerFactice:
-    def __init__(self, occupe=False, mur=False):
+    def __init__(self, occupe=False, mur=False, sid="sess-file"):
         self.occupe = occupe
         self._mur_annonce = mur
-        self.session_id = "sess-file"
+        self.session_id = sid
 
 
 class SessionFactice:
@@ -58,7 +65,20 @@ class SessionFactice:
         self.envoyes.append((user_input, input_modality))
 
 
-def agent_nu(occupe=False, mur=False, sess=None):
+def sur_le_disque(sid="sess-file"):
+    """Ce qu'un agent neuf retrouverait."""
+    f = Path(BAC.name) / f"{sid}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def vieillir(sid, heures):
+    f = Path(BAC.name) / f"{sid}.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["ecrit"] = time.time() - heures * 3600
+    f.write_text(json.dumps(d), encoding="utf-8")
+
+
+def agent_nu(occupe=False, mur=False, sess=None, sid="sess-file"):
     """Un Voix sans son __init__ (qui exige une vraie session LiveKit).
 
     Les vraies méthodes sont exercées, pas une imitation : c'est le comportement de
@@ -68,7 +88,8 @@ def agent_nu(occupe=False, mur=False, sess=None):
 
     v = Voix.__new__(Voix)
     v._amorcer_etat()
-    v.worker = WorkerFactice(occupe=occupe, mur=mur)
+    v.worker = WorkerFactice(occupe=occupe, mur=mur, sid=sid)
+    v.tableau = None
     v._session_directe = sess if sess is not None else SessionFactice()
     v._activity = None
     v._tape_en_attente = False
@@ -118,9 +139,9 @@ def tu_ajouter_retirer_vider():
     dire(v.file_retirer(-1) is None, "un rang négatif non plus — pas d'indexation par la fin")
 
     v.file_ajouter("a")
-    dire(v.file_vider() == 2, "vider dit combien de messages on vient d'oublier")
+    dire(v.file_quitter() == 2, "quitter la conversation dit combien de messages y restent")
     dire(v._file == [] and etats(v)[-1]["total"] == 0,
-         "la file est vide, et la page l'apprend")
+         "la file n'est plus à l'écran, et la page l'apprend")
 
 
 def tu_plafond():
@@ -271,7 +292,7 @@ async def ti_etat_json():
             async with s.get(url + "/etat.json") as r:
                 d = json.loads(await r.text())
             dire(d["file"] == {"n": 0, "texte": "", "textes": [], "pleine": False,
-                               "blocage": ""},
+                               "durable": True, "blocage": ""},
                  "rien en attente, et le champ existe quand même : un champ absent est un "
                  "champ que quelqu'un d'autre reconstruit mal")
 
@@ -300,6 +321,16 @@ async def ti_etat_json():
                 v.file_ajouter(f"[Lot 20261223-{i} — une tâche] " + "x" * 200)
             async with s.get(url + "/etat.json") as r:
                 d = json.loads(await r.text())
+            dire(d["file"]["durable"] is True,
+                 "écrite sur le disque, elle le dit : c'est ce que lit la mise à jour pour "
+                 "passer devant la file au lieu de l'attendre")
+            v._file_sid = None
+            v.worker.session_id = None
+            v._file_publier()
+            async with s.get(url + "/etat.json") as r:
+                dire(json.loads(await r.text())["file"]["durable"] is False,
+                     "et une file sans session, donc nulle part sur le disque, dit le "
+                     "contraire : la fermer la perdrait")
             dire(d["file"]["pleine"] is True and len(d["file"]["textes"]) == v.FILE_MAX,
                  "pleine, elle le dit : un lot lancé du tableau serait sinon rendu à la "
                  "barre d'une page que personne ne regarde")
@@ -362,13 +393,219 @@ async def tf_parcours():
 async def tf_changer_de_conversation():
     print("\n=== TF : changer de conversation n'emmène pas la file avec soi ===")
     source = (Path(__file__).parent / "agent.py").read_text(encoding="utf-8")
-    for quoi in ("nouvelle_conversation", "reprendre"):
+    for quoi, bascule in (("nouvelle_conversation", "worker.nouvelle_conversation()"),
+                          ("reprendre", "worker.changer_conversation(sid)")):
         i = source.index(f'nom == "{quoi}"')
-        corps = source[i:i + 3000]
-        dire("file_vider()" in corps,
-             f"« {quoi} » oublie ce qui attendait : un message mis à la suite l'a été POUR "
-             "une conversation, le poser dans celle d'à côté serait le même dégât par "
-             "l'autre porte")
+        corps = source[i:i + 3500]
+        dire(0 < corps.find("file_quitter()") < corps.index(bascule),
+             f"« {quoi} » range la file AVANT de basculer : après, la session a déjà changé "
+             "de nom et la file s'écrirait chez la voisine")
+        dire("agent.file_reprendre(quittee)" in corps,
+             "et si la bascule échoue, la file est toujours là")
+
+    v = agent_nu(occupe=True, sid="conv-a")
+    v.file_ajouter("pour la conversation A")
+    v.file_quitter()
+    v.worker.session_id = None
+    v.file_reprendre("conv-b")
+    v.file_rattacher("conv-b")
+    v.worker.occupe = False
+    dire(await v.file_partir() is False and v._session_directe.envoyes == [],
+         "dans la conversation B, le message de A ne part pas")
+    v.file_quitter()
+    v.worker.session_id = "conv-b"
+    dire(v.file_reprendre("conv-a") == 1, "de retour dans A, il est là")
+    await v.file_partir()
+    dire(v._session_directe.envoyes == [("pour la conversation A", "text")],
+         "et c'est là qu'il part")
+
+
+# ======================================================================================
+# La file sur le disque, et la mise à jour
+# ======================================================================================
+def tu_disque():
+    print("\n=== TU : ce qui est à la suite est à l'abri, à chaque instant ===")
+    import journal
+    v = agent_nu(occupe=True, sid="disque")
+    v.file_ajouter("première", ["/tmp/a.png"])
+    v.file_ajouter("seconde")
+    d = sur_le_disque("disque")
+    dire([m["texte"] for m in d["messages"]] == ["première", "seconde"]
+         and d["messages"][0]["jointes"] == ["/tmp/a.png"],
+         "chaque ajout est écrit, photos comprises")
+    v.file_retirer(0)
+    dire([m["texte"] for m in sur_le_disque("disque")["messages"]] == ["seconde"],
+         "un message repris pour être corrigé ne reviendra pas tout seul")
+    v.file_retirer(0)
+    dire(sur_le_disque("disque") is None, "une file vide ne laisse rien derrière elle")
+
+    for mauvais in (None, "", "../../etc/passwd", "a/b", "x" * 200):
+        dire(journal.garder_file(mauvais, {"messages": []}) is False
+             and journal.file_gardee(mauvais) is None,
+             f"{str(mauvais)[:20]!r} n'est pas une session : rien n'est écrit ni lu")
+    (Path(BAC.name) / "casse.json").write_text("{à moitié", encoding="utf-8")
+    dire(agent_nu(sid="casse").file_reprendre("casse") == 0,
+         "un fichier abîmé n'empêche pas la conversation de s'ouvrir")
+
+    ancien, journal.ATTENTE = journal.ATTENTE, Path("/proc/interdit")
+    try:
+        v = agent_nu(occupe=True, sid="plein")
+        dire(v.file_ajouter("quand même") is True and etats(v)[-1]["durable"] is False,
+             "disque refusé : le message est gardé en mémoire, et la file avoue qu'elle ne "
+             "survivrait pas à une fermeture")
+    finally:
+        journal.ATTENTE = ancien
+
+
+def tu_session_inconnue():
+    print("\n=== TU : mis à la suite avant que la session ait un nom ===")
+    v = agent_nu(occupe=True, sid=None)
+    v.file_ajouter("trop tôt")
+    dire(etats(v)[-1]["durable"] is False, "sans session, la file dit qu'elle n'est pas à l'abri")
+    v.file_rattacher("nee")
+    dire(etats(v)[-1]["durable"] is True
+         and sur_le_disque("nee")["messages"][0]["texte"] == "trop tôt",
+         "la session nommée, elle l'est aussitôt")
+    v.file_rattacher("autre")
+    dire(sur_le_disque("nee") is None and sur_le_disque("autre") is not None,
+         "la reprise n'a pas pris : la file suit la conversation qui la remplace")
+    source = (Path(__file__).parent / "worker.py").read_text(encoding="utf-8")
+    i = source.index("self.session_id = sid\n")
+    dire("self.a_la_session(sid)" in source[i:i + 500],
+         "et c'est le worker qui prévient, au premier message de Claude")
+
+
+async def ti_en_route():
+    print("\n=== TI : sorti de la file, pas encore reçu par Claude ===")
+    v = agent_nu(sid="route")
+    v.file_ajouter("change d'effort puis travaille")
+    await v.file_partir()
+    dire(v._file == [] and sur_le_disque("route")["en_route"]["texte"]
+         == "change d'effort puis travaille",
+         "ajuster l'effort prend des secondes : fermée là, la conversation le retrouverait")
+    neuf = agent_nu(sid=None)
+    dire(neuf.file_reprendre("route") == 1, "un agent neuf le reprend")
+    v._file_arrivee()
+    dire(sur_le_disque("route") is None, "reçu, il n'est plus gardé : il ne partira pas deux fois")
+    source = (Path(__file__).parent / "agent.py").read_text(encoding="utf-8")
+    dire("await self.worker.envoyer(envoi)\n        self._file_arrivee()" in source,
+         "et c'est l'envoi à Claude qui le solde")
+
+
+async def ti_session_qui_refuse():
+    print("\n=== TI : la session refuse le message ===")
+
+    class Fermee:
+        def generate_reply(self, **_):
+            raise RuntimeError("AgentSession isn't running")
+
+    v = agent_nu(sess=Fermee(), sid="refus")
+    v.file_ajouter("à garder")
+    dire(await v.file_partir() is False and [m["texte"] for m in v._file] == ["à garder"],
+         "il revient dans la file au lieu de disparaître dans une exception")
+    dire(sur_le_disque("refus")["messages"][0]["texte"] == "à garder", "sur le disque aussi")
+
+
+async def ti_question_gardee():
+    print("\n=== TI : rouvrir ne fait pas passer la file pour une réponse ===")
+    v = agent_nu(sid="question")
+    v._attend_reponse = "je remplace le fichier ?"
+    v.file_ajouter("autre chose")
+    v._file_publier()
+    neuf = agent_nu(sid=None)
+    neuf.file_reprendre("question")
+    dire(await neuf.file_partir() is False and neuf._session_directe.envoyes == [],
+         "la question posée avant la fermeture retient toujours la file")
+    neuf._attend_reponse = None
+    neuf._attente = {"id": "q", "texte": "lequel ?"}
+    dire(await neuf.file_partir() is False, "une question retrouvée en rouvrant aussi")
+    neuf._attente = None
+    dire(await neuf.file_partir() is True, "répondue, la file repart")
+
+
+async def ti_longue_fermeture():
+    print("\n=== TI : rouvrir deux jours plus tard ne lance rien tout seul ===")
+    v = agent_nu(occupe=True, sid="vieux")
+    v.file_ajouter("oubliée depuis dimanche")
+    vieillir("vieux", 48)
+    neuf = agent_nu(sid=None)
+    neuf.file_reprendre("vieux")
+    dire(await neuf.file_partir() is False and "envoyer" in etats(neuf)[-1]["blocage"],
+         "elle se voit, elle ne part pas, et elle dit comment la faire partir")
+    neuf.file_ajouter("celle d'aujourd'hui")
+    await neuf.file_partir()
+    dire([t for t, _ in neuf._session_directe.envoyes] == ["celle d'aujourd'hui"],
+         "elle ne bloque pas ce qu'on ajoute ensuite")
+    neuf._file_arrivee()
+    encore = agent_nu(sid=None)
+    encore.file_reprendre("vieux")
+    dire(encore._file[0]["retenu"] is True, "rouverte aussitôt, elle reste retenue")
+    dire(await encore.file_envoyer(0) is True
+         and encore._session_directe.envoyes == [("oubliée depuis dimanche", "text")],
+         "« envoyer » la fait partir")
+    dire(await encore.file_envoyer(5) is False, "un rang qui n'existe pas ne fait rien tomber")
+
+
+async def ti_maj_devant_la_file():
+    print("\n=== TI : la mise à jour passe devant la file, et ne la bloque jamais pour de bon ===")
+    v = agent_nu(occupe=True, sid="maj")
+    v.MAJ_CADENCE_S, v.MAJ_PATIENCE_S = 0.01, 0.05
+    v.file_ajouter("après la mise à jour")
+    v.maj_demander()
+    dire(etats(v, "maj")[-1]["voulue"] is True
+         and "fin de ce tour" in etats(v)[-1]["blocage"],
+         "pendant le tour, la page dit que c'est pris en compte et ce qui va se passer")
+    await asyncio.sleep(0.12)
+    dire(v._maj_voulue is True, "un long tour ne la fait pas renoncer")
+    v.worker.occupe = False
+    dire(await v.file_partir() is False and "mise à jour en cours" in etats(v)[-1]["blocage"],
+         "le tour fini, la file attend l'agent neuf au lieu de rouvrir un tour")
+    await asyncio.sleep(0.2)
+    dire(v._maj_voulue is False and v._session_directe.envoyes
+         == [("après la mise à jour", "text")],
+         "personne n'est venu fermer : la file repart, elle n'attend pas pour toujours")
+    dire(etats(v, "erreur") and etats(v, "maj")[-1]["voulue"] is False,
+         "et la page dit que la mise à jour n'a pas eu lieu")
+
+    class Tableau:
+        etat = {"fond": json.dumps({"taches": [{"id": "t", "quoi": "la suite de tests"}]})}
+
+    v = agent_nu(sid="maj-fond")
+    v.tableau = Tableau()
+    v.file_ajouter("pendant le fond")
+    v._maj_voulue = True
+    dire(await v.file_partir() is True,
+         "un travail de fond retient la mise à jour, pas la file : elle continue sans elle")
+
+
+async def tf_mettre_a_jour_pendant_un_tour():
+    # 23 décembre 2026, conversation piano : une consigne à la suite d'un lot en cours,
+    # « mettre à jour » à 18:09:27, l'agent tué à 18:09:30 et revenu à 18:09:43 sans elle.
+    print("\n=== TF : à la suite, « mettre à jour », je pars, je reviens ===")
+    avant = agent_nu(occupe=True, sid="piano")
+    avant.file_ajouter("remplace le titre de la section", ["/tmp/capture.png"])
+    avant.maj_demander()
+    avant.worker.occupe = False
+    await avant.file_partir("Le lot est fini.")
+    dire(avant._session_directe.envoyes == [], "le tour fini, la conversation peut se fermer")
+    avant._maj_veilleur.cancel()
+    del avant                                  # l'agent est tué, sa mémoire avec
+
+    apres = agent_nu(sid=None)
+    dire(apres.file_reprendre("piano") == 1, "je reviens : ma consigne est là")
+    dire(etats(apres)[-1]["messages"][0]["texte"] == "remplace le titre de la section",
+         "et elle est à l'écran")
+    await apres.file_relancer(0)
+    dire(apres._session_directe.envoyes == [("remplace le titre de la section", "text")]
+         and apres._jointes == ["/tmp/capture.png"],
+         "elle part toute seule sur le code neuf, avec sa photo")
+    apres._file_arrivee()
+    dire(agent_nu(sid=None).file_reprendre("piano") == 0, "et une seule fois")
+
+    source = (Path(__file__).parent / "agent.py").read_text(encoding="utf-8")
+    dire(source.index("agent.file_reprendre(reprise_initiale)")
+         < source.index("asyncio.create_task(agent.file_relancer())"),
+         "au démarrage, la file est relue puis relancée")
 
 
 async def principal():
@@ -384,6 +621,14 @@ async def principal():
     await ti_etat_json()
     await tf_parcours()
     await tf_changer_de_conversation()
+    tu_disque()
+    tu_session_inconnue()
+    await ti_en_route()
+    await ti_session_qui_refuse()
+    await ti_question_gardee()
+    await ti_longue_fermeture()
+    await ti_maj_devant_la_file()
+    await tf_mettre_a_jour_pendant_un_tour()
     print(f"\n{'TOUT VERT' if ok else 'DES ECHECS'}")
     return 0 if ok else 1
 

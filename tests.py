@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -130,11 +131,26 @@ SUITES = [
 ]
 
 
+def environnement(bac: str) -> dict:
+    """Ce qu'une suite reçoit, lancée depuis un terminal ou depuis une conversation.
+
+    Une conversation prête à tout ce qu'elle lance son port et le fichier où il est écrit :
+    les tableaux d'essai y écrivaient le leur, et le tableau de bord allait frapper chez eux.
+    Les files d'essai vont dans un bac : au vrai endroit, elles reviendraient dans une vraie
+    conversation."""
+    env = {**os.environ, "VOIX_ATTENTE": bac}
+    for heritee in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE"):
+        env.pop(heritee, None)
+    return env
+
+
 def lancer(fichier: str, genre: str) -> tuple[int, str, float]:
     debut = time.monotonic()
     cmd = [str(PYTHON), fichier] if genre == "py" else ["node", fichier]
     try:
-        r = subprocess.run(cmd, cwd=VOIX, capture_output=True, text=True, timeout=900)
+        with tempfile.TemporaryDirectory(prefix="claude-talk-attente-") as bac:
+            r = subprocess.run(cmd, cwd=VOIX, capture_output=True, text=True, timeout=900,
+                               env=environnement(bac))
         return r.returncode, (r.stdout + r.stderr), time.monotonic() - debut
     except subprocess.TimeoutExpired:
         return 124, "délai dépassé (900 s)", time.monotonic() - debut

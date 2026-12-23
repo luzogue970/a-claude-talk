@@ -21,8 +21,10 @@ puisque *rouvrir* passait par l'objet session capture dans l'entrypoint.
 import asyncio
 import json
 import logging
+import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -1167,6 +1169,9 @@ def tout_genre_affiche_a_un_filtre():
         # lignes deja la, elle n'en ajoute aucune. Une ligne par ecoute raconterait dans la
         # conversation ce que le lisere vert dit deja a cote de la reponse.
         "ecoutee",
+        # « maj » allume la pastille de version et son bouton : la phrase qui l'annonce
+        # dans le flux est un « ordre », publie a cote.
+        "maj",
     }
     attendus = publies - hors_flux
     manquants = sorted(attendus - declares)
@@ -1181,7 +1186,9 @@ def tout_genre_affiche_a_un_filtre():
                 # Un message mis « a la suite » survit a la reconnexion : le telephone se
                 # verrouille pendant un tour de vingt minutes, et au reveil la page doit
                 # redire ce qui attend — sinon on le retape, et il part deux fois.
-                "file"}
+                "file",
+                # Une mise a jour demandee attend la fin du tour : meme raison.
+                "maj"}
     from tableau import ETATS
     oublies = sorted(durables - set(ETATS))
     dire(not oublies,
@@ -1489,6 +1496,38 @@ async def l_etat_dit_sur_quel_code_l_agent_tourne():
              "ce qui regarde du dehors n'a rien a interpreter")
 
 
+async def un_tableau_d_essai_ne_vole_pas_le_fichier_de_port():
+    """Mesure du 23 decembre 2026 : deux conversations ouvertes, leurs fichiers de port
+    menaient a 7903 et 7998 — les ports de CETTE suite, lancee depuis ces conversations."""
+    print("\n=== un test lance depuis une conversation ne vole pas son fichier de port ===")
+    with tempfile.TemporaryDirectory() as bac:
+        fichier = Path(bac) / "claude-talk-essai.port"
+        avant = {c: os.environ.pop(c, None) for c in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE")}
+        try:
+            os.environ["VOIX_UI_PORTFILE"] = str(fichier)
+            for port, attendu, quoi in (
+                    ("7810", "7810\n", "le port de la conversation reste celui de son agent"),
+                    ("7904", "7904\n", "l'agent a qui est le fichier, lui, y ecrit le sien")):
+                fichier.write_text("7810\n", encoding="utf-8")
+                os.environ["VOIX_UI_PORT"] = port
+                t = Tableau(port=7904, ouvrir=False, on_commande=None)
+                await t.demarrer()
+                await t.arreter()
+                dire(fichier.read_text(encoding="utf-8") == attendu, quoi)
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            import tests
+            env = tests.environnement(bac)
+            dire("VOIX_UI_PORT" not in env and "VOIX_UI_PORTFILE" not in env,
+                 "et la commande unique ne transmet ni l'un ni l'autre aux suites")
+            dire(env["VOIX_ATTENTE"] == bac,
+                 "les files d'essai vont dans un bac, pas dans une vraie conversation")
+        finally:
+            for c, v in avant.items():
+                os.environ.pop(c, None)
+                if v is not None:
+                    os.environ[c] = v
+
+
 async def principal():
     logging.disable(logging.CRITICAL)  # le traceback attendu n'a pas a polluer la sortie
     await une_commande_qui_leve_ne_tue_pas_la_socket()
@@ -1515,6 +1554,7 @@ async def principal():
     await le_dernier_echange_survit_a_tout()
     await un_long_message_arrive_entier()
     await le_serveur_ecoute_pendant_qu_il_rejoue()
+    await un_tableau_d_essai_ne_vole_pas_le_fichier_de_port()
     print(f"\n{'TOUT VERT' if ok else 'DES ECHECS'}")
     return 0 if ok else 1
 

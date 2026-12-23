@@ -918,6 +918,9 @@ class Worker:
     # L'identifiant du message que l'API est en train d'ecrire.
     _rid = ""
 
+    # Qui prevenir quand la session recoit son identifiant. Pose par l'agent.
+    a_la_session = None
+
     def __init__(self, on_permission=None, on_question=None, tableau=None,
                  conversation=None):
         self.client: ClaudeSDKClient | None = None
@@ -2078,6 +2081,13 @@ class Worker:
             sid = getattr(message, "session_id", None)
             if sid and not self.session_id:
                 self.session_id = sid
+                # La file « a la suite » s'ecrit au nom de la session : tant qu'elle n'en a
+                # pas, elle ne survivrait pas a une fermeture.
+                if self.a_la_session:
+                    try:
+                        self.a_la_session(sid)
+                    except Exception:
+                        log.exception("la file n'a pas pu etre rattachee a %s", sid)
                 # Verifier que la reprise a PRIS. Claude Code ne rale pas quand il ne trouve
                 # pas la session demandee : il en ouvre une neuve, et la conversation repart
                 # de zero sans le moindre message. C'est exactement le silence qui faisait

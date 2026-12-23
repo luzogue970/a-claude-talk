@@ -20,6 +20,7 @@ Run it:  python voix/agent.py console --input-device "..." --output-device "..."
 
 import asyncio
 import contextvars
+import json
 import logging
 import os
 import re
@@ -66,7 +67,7 @@ import question_en_plan
 from intentions import modele_demande, reconnaitre
 from porte_parole import PorteParole
 from quota import Quota
-from tableau import Tableau
+from tableau import Tableau, resume_du_fond
 from worker import Worker
 
 log = logging.getLogger("voix")
@@ -122,6 +123,7 @@ class Voix(Agent):
         self.quota = quota
         self.conv = conversation
         self._amorcer_etat()
+        worker.a_la_session = self.file_rattacher
 
     def _amorcer_etat(self) -> None:
         """Tout l'etat interne, en un seul endroit.
@@ -218,6 +220,18 @@ class Voix(Agent):
         # Une file en JavaScript mourrait avec l'onglet, et ni la voix, ni `POST /commande`,
         # ni `/etat.json` ne la verraient.
         self._file: list[dict] = []
+        # La session au nom de laquelle elle est ecrite sur le disque. Retenue ici, et pas
+        # relue chez le worker : au moment ou l'on change de conversation, le worker nomme
+        # deja la SUIVANTE, et la file de l'une s'ecrirait au nom de l'autre.
+        self._file_sid: str | None = None
+        # Le message sorti de la file que Claude n'a pas encore recu. Ajuster l'effort peut
+        # reconstruire le client, donc prendre plusieurs secondes : ferme a ce moment-la, il
+        # ne serait plus dans la file et pas encore dans la conversation.
+        self._file_en_route: dict | None = None
+        # « Mettre a jour » a ete demande et attend que la conversation ait fini. La file
+        # attend alors aussi : elle part apres, sur le code neuf.
+        self._maj_voulue = False
+        self._maj_veilleur: asyncio.Task | None = None
         # Quand la parole a ete entendue pour la derniere fois. Sert a la veille : micro
         # ouvert, l'audio part en continu vers le nuage, donc un micro oublie ouvert coute
         # exactement comme un micro qu'on utilise.
@@ -617,6 +631,10 @@ class Voix(Agent):
         # enregistree ou non, et la laisser en place ferait traiter le message d'apres comme
         # une reponse de plus a la meme question.
         self._attend_reponse = None
+        if self._file:
+            # La question soldee l'est aussi sur le disque : rouverte sur l'ancienne
+            # version, la file attendrait une reponse deja donnee.
+            self._file_ecrire()
         # « Tant que je n'ai pas dit : ce truc-là, mets-le en place. » C'est ce message-ci,
         # et il peut arriver des jours plus tard, dans une autre conversation — d'où un
         # registre commun à tous les projets plutôt qu'une liste par session.
@@ -628,6 +646,7 @@ class Voix(Agent):
         if not deja_occupe:
             await self._ajuster_effort(texte)
         await self.worker.envoyer(envoi)
+        self._file_arrivee()
         self._debut_tour = self._debut_tour or time.monotonic()
         # Deliberately short: the real answer arrives later through session.say(), so this
         # turn must not block for the twenty minutes Claude might take.
@@ -713,10 +732,17 @@ class Voix(Agent):
         Un ETAT, pas un evenement : le telephone se verrouille, la page se recharge, et
         elle doit retrouver sa file. Rejouee comme un simple evenement, chaque vieille
         version de la file reviendrait s'empiler a la reconnexion.
+
+        Et c'est ici qu'elle s'ecrit sur le disque : tout ce qui la change passe par cette
+        methode, donc rien ne peut s'afficher « a la suite » sans etre a l'abri. `durable`
+        dit si l'ecriture a tenu — c'est sur lui que la mise a jour se fie pour fermer.
         """
+        durable = self._file_ecrire()
         self._voir("file",
                    messages=[{"texte": m["texte"], "quand": m["quand"],
-                              "images": len(m["jointes"])} for m in self._file],
+                              "images": len(m["jointes"]),
+                              "retenu": bool(m.get("retenu"))} for m in self._file],
+                   durable=durable,
                    total=len(self._file),
                    pleine=len(self._file) >= self.FILE_MAX,
                    blocage=self._file_blocage() if blocage is None else blocage)
@@ -739,16 +765,155 @@ class Voix(Agent):
         self._file_publier()
         return parti
 
-    def file_vider(self) -> int:
-        """Oublier ce qui attend. Appele au changement de conversation.
+    # --- la file sur le disque -----------------------------------------------------------
+    # Passe ce delai de fermeture, un message ne repart plus tout seul. Rouvrir le mardi une
+    # conversation fermee le dimanche ne doit pas lancer une tache qu'on a oubliee : elle
+    # est la, elle se voit, et un doigt suffit a l'envoyer.
+    FILE_FRAICHE_S = 6 * 3600
+
+    def _file_ecrire(self) -> bool:
+        """Mettre la file a l'abri. Faux si elle ne survivrait pas a une fermeture."""
+        if not self._file and not self._file_en_route:
+            # `_file_sid` seulement, jamais la session du worker : au moment ou l'on quitte
+            # une conversation, celle-ci est encore la sienne, et on effacerait ce qu'on
+            # vient justement d'y laisser.
+            if self._file_sid:
+                journal.garder_file(self._file_sid, None)
+            return True
+        sid = self._file_sid = self._file_sid or getattr(self.worker, "session_id", None)
+        return journal.garder_file(sid, {
+            # L'heure de CETTE ecriture, pas celle des messages : une tache qui a patiente
+            # sept heures derriere un long tour n'est pas une tache oubliee.
+            "ecrit": time.time(),
+            # La question qui retenait la file. Sans elle, une file rouverte partirait, et
+            # son premier message passerait pour la reponse.
+            "attend": self._attend_reponse,
+            "en_route": self._file_en_route,
+            "messages": self._file,
+        })
+
+    def _file_arrivee(self, *_):
+        """Claude a recu le message sorti de la file : il n'est plus a garder."""
+        if self._file_en_route is not None:
+            self._file_en_route = None
+            self._file_ecrire()
+
+    def file_rattacher(self, sid: str):
+        """La session vient de recevoir son identifiant."""
+        avant, self._file_sid = self._file_sid, sid
+        if not self._file and not self._file_en_route:
+            return
+        # La reprise demandee n'a pas pris, et une conversation neuve la remplace : ce qui
+        # attendait la suit. Le laisser au nom d'une session qui n'existe plus le perdrait.
+        if avant and avant != sid:
+            journal.garder_file(avant, None)
+        self._file_publier()
+
+    def file_quitter(self) -> int:
+        """Laisser la file a la conversation qu'on quitte. Rend combien y attendent.
 
         Un message mis a la suite l'a ete POUR une conversation : le laisser partir dans
-        celle d'a cote le poserait dans un contexte ou il ne veut rien dire — c'est-a-dire
-        exactement le defaut que la file corrige, par une autre porte.
+        celle d'a cote le poserait dans un contexte ou il ne veut rien dire. Il reste donc
+        sur le disque, au nom de la sienne, et revient avec elle.
         """
+        if self._file:
+            self._file_ecrire()
         combien, self._file = len(self._file), []
+        self._file_en_route = None
+        self._file_sid = None
         self._file_publier()
         return combien
+
+    def file_reprendre(self, sid: str | None) -> int:
+        """Retrouver ce qui attendait dans cette conversation. Rend combien."""
+        self._file_sid = sid or None
+        laissee = journal.file_gardee(sid) or {}
+        try:
+            vieux = time.time() - float(laissee.get("ecrit") or 0) > self.FILE_FRAICHE_S
+        except (TypeError, ValueError):
+            vieux = True
+        retrouves = []
+        for m in [laissee.get("en_route"), *(laissee.get("messages") or [])]:
+            if isinstance(m, dict) and str(m.get("texte") or "").strip():
+                retrouves.append({"texte": str(m["texte"]),
+                                  "jointes": [str(c) for c in m.get("jointes") or []],
+                                  "quand": m.get("quand") or time.time(),
+                                  "retenu": bool(vieux or m.get("retenu"))})
+        if not retrouves:
+            return 0
+        self._file = retrouves + self._file
+        self._attend_reponse = laissee.get("attend") or None
+        self._file_publier()
+        n = len(retrouves)
+        self._voir("log", niveau="INFO", source="file",
+                   texte=(f"{n} message{'s' if n > 1 else ''} à la suite, "
+                          f"retrouvé{'s' if n > 1 else ''} avec la conversation"))
+        return n
+
+    async def file_relancer(self, delai: float = 2.0):
+        """Faire partir la file retrouvee, une fois la session en etat de la recevoir."""
+        await asyncio.sleep(delai)
+        await self.file_partir()
+
+    async def file_envoyer(self, i: int) -> bool:
+        """Lever la retenue d'un message laisse par une fermeture ancienne."""
+        if not 0 <= i < len(self._file):
+            return False
+        self._file[i]["retenu"] = False
+        self._file_publier()
+        return await self.file_partir()
+
+    # --- mettre a jour sans rien couper --------------------------------------------------
+    # Combien de temps au calme on laisse au script pour fermer. Il lui faut deux releves
+    # d'une seconde et parfois le verrou du lanceur ; passe la minute, il a renonce, et une
+    # file retenue pour lui attendrait pour toujours.
+    MAJ_PATIENCE_S = 60.0
+    MAJ_CADENCE_S = 2.0
+
+    def _fond_en_cours(self) -> bool:
+        """Du travail de fond tourne-t-il ? Lu comme le lit le script : dans /etat.json."""
+        etats = getattr(self.tableau, "etat", None) if getattr(self, "tableau", None) else None
+        lus = {}
+        for genre in ("fond", "agents"):
+            try:
+                lus[genre] = json.loads((etats or {}).get(genre) or "{}")
+            except (TypeError, ValueError):
+                pass
+        return resume_du_fond(lus) is not None
+
+    def maj_demander(self):
+        """« Mettre a jour » : des que la conversation a fini, et avant la file."""
+        self._maj_voulue = True
+        self._maj_publier()
+        if not (self._maj_veilleur and not self._maj_veilleur.done()):
+            self._maj_veilleur = asyncio.create_task(self._maj_veiller())
+
+    def _maj_publier(self):
+        self._voir("maj", voulue=self._maj_voulue)
+        if self._file:
+            self._file_publier()
+
+    async def maj_abandonner(self, pourquoi: str):
+        """La mise a jour n'aura pas lieu : le dire, et rendre sa liberte a la file."""
+        if not self._maj_voulue:
+            return
+        self._maj_voulue = False
+        self._maj_publier()
+        self._voir("erreur", niveau="WARNING", source="deploiement", texte=pourquoi)
+        await self.file_partir()
+
+    async def _maj_veiller(self):
+        calme = None
+        while self._maj_voulue:
+            await asyncio.sleep(self.MAJ_CADENCE_S)
+            if (getattr(self.worker, "occupe", False) or self._fond_en_cours()
+                    or getattr(self.worker, "_mur_annonce", False)):
+                calme = None
+                continue
+            calme = calme or time.monotonic()
+            if time.monotonic() - calme >= self.MAJ_PATIENCE_S:
+                await self.maj_abandonner("la mise à jour n'a pas eu lieu — rien n'a été "
+                                          "coupé, tu peux la redemander")
 
     def _file_blocage(self, ecrit: str = "") -> str:
         """Pourquoi la file ne peut pas partir maintenant, en clair. Vide si elle le peut.
@@ -764,13 +929,23 @@ class Voix(Agent):
         """
         if not self._file:
             return ""
+        if all(m.get("retenu") for m in self._file):
+            return "écrit avant une longue fermeture — « envoyer » le fait partir"
+        occupe = bool(getattr(self.worker, "occupe", False))
         # `ecrit` est la reponse qui vient de tomber. Elle est regardee ICI parce qu'a la
         # fin d'un tour `_attend_reponse` n'est pas encore pose : c'est `_debrief` qui le
         # pose, et il ne tourne qu'au moment de la lecture, apres coup.
-        if self._attend_reponse or (ecrit and question_en_plan.attend_une_reponse(ecrit)):
+        # Et `_attente` est une question RETROUVEE en rouvrant. Pendant un tour elle ne
+        # compte pas : elle fait partie du tour, que la file attend deja.
+        if (self._attend_reponse or (self._attente and not occupe)
+                or (ecrit and question_en_plan.attend_une_reponse(ecrit))):
             return "Claude attend ta réponse — la file part après"
         if getattr(self.worker, "_mur_annonce", False):
             return "fenêtre de quota pleine — la file part à la réouverture"
+        # Un travail de fond retient la mise a jour, pas la file : elle continue sans elle.
+        if self._maj_voulue and not self._fond_en_cours():
+            return ("mise à jour à la fin de ce tour — la file part juste après" if occupe
+                    else "mise à jour en cours — la file part juste après")
         # Un tour qui tourne n'est PAS un blocage : c'est exactement ce que la file attend.
         # Le dire comme tel ferait clignoter un avertissement pendant tout le tour.
         return ""
@@ -793,7 +968,9 @@ class Voix(Agent):
             if empeche:
                 self._file_publier(empeche)
             return False
-        suivant = self._file.pop(0)
+        rang = next(i for i, m in enumerate(self._file) if not m.get("retenu"))
+        suivant = self._file.pop(rang)
+        self._file_en_route = suivant
         self._file_publier()
         self._voir("ordre", texte="message mis à la suite — il part maintenant")
         # Les photos qui l'accompagnaient ont ete mises de cote AVEC lui : le composeur a
@@ -806,18 +983,22 @@ class Voix(Agent):
         # justement hors de tout tour de parole — c'est la definition du moment ou la file
         # part — et l'exception remonterait jusqu'a la pompe d'evenements, qu'elle tuerait.
         try:
-            sess = self.sess
+            parole = self.sess.generate_reply(user_input=suivant["texte"],
+                                              input_modality="text")
         except Exception:
-            sess = None
-        if sess is None:
             # On ne jette pas : la session revient, et un message perdu en silence est
             # exactement ce que cette file devait empecher.
-            self._file.insert(0, suivant)
+            log.debug("la session a refuse le message de la file", exc_info=True)
+            self._file.insert(rang, suivant)
+            self._file_en_route = None
             self._file_publier("session indisponible — garde ici, renvoie-le à la main")
             log.warning("file : pas de session pour partir, %d message(s) gardes",
                         len(self._file))
             return False
-        sess.generate_reply(user_input=suivant["texte"], input_modality="text")
+        # Un ordre local, ou un « arrete » tombe entre-temps : il ne passera jamais par
+        # l'envoi a Claude, donc c'est la fin de la parole qui le solde.
+        if hasattr(parole, "add_done_callback"):
+            parole.add_done_callback(self._file_arrivee)
         return True
 
     def _armer_la_delivrance(self):
@@ -1956,6 +2137,10 @@ async def entrypoint(ctx: JobContext):
     # ouvert.
     if reprise_initiale:
         republier_question_laissee(tableau, agent, reprise_initiale)
+        agent.file_reprendre(reprise_initiale)
+    # Un agent neuf n'a aucune mise a jour en attente, et une page restee ouverte croit
+    # encore a celle qui vient de le lancer.
+    tableau.publier("maj", voulue=False)
 
     # Quel moteur transcrit, et lesquels sont disponibles. Publie tot : c'est la premiere
     # question qu'on se pose quand une transcription est mauvaise.
@@ -2322,8 +2507,12 @@ async def entrypoint(ctx: JobContext):
                                 texte="pas maintenant : une tâche est en cours. "
                                       "« arrête » d'abord, ou attends la fin.")
             else:
+                # Rangee AVANT la bascule : apres, la session a deja change de nom.
+                quittee = agent._file_sid or worker.session_id
+                gardes = agent.file_quitter()
                 dit = await worker.nouvelle_conversation()
                 if not dit:
+                    agent.file_reprendre(quittee)
                     tableau.publier("log", niveau="WARNING", source="session",
                                     texte="ouverture impossible — voir les erreurs ci-dessus")
                 else:
@@ -2343,14 +2532,11 @@ async def entrypoint(ctx: JobContext):
                     log.info("nouvelle conversation dans %s", neuve.fichier)
                     tableau.vider()
                     tableau.publier("vider")
-                    # Ce qui attendait « a la suite » appartenait a la conversation qu'on
-                    # quitte : le laisser partir ici le poserait dans un contexte ou il ne
-                    # veut rien dire.
-                    jetes = agent.file_vider()
-                    if jetes:
-                        tableau.publier("log", niveau="WARNING", source="file",
-                                        texte=f"{jetes} message(s) en attente oubliés avec "
-                                              "la conversation précédente")
+                    if gardes:
+                        tableau.publier("log", niveau="INFO", source="file",
+                                        texte=f"{gardes} message(s) à la suite restent dans "
+                                              "la conversation précédente, et reviendront "
+                                              "avec elle")
                     tableau.publier("ordre", texte=dit + " Les précédentes restent reprenables.")
                     publier_conversations()
         elif nom == "conversations":
@@ -2365,6 +2551,8 @@ async def entrypoint(ctx: JobContext):
                                 texte="pas maintenant : une tâche est en cours. "
                                       "« arrête » d'abord, ou attends la fin.")
             else:
+                quittee = agent._file_sid or worker.session_id
+                gardes = agent.file_quitter()
                 dit = await worker.changer_conversation(sid)
                 if dit:
                     # Vider AVANT de rejouer : sans ça les deux conversations s'empilent dans
@@ -2377,13 +2565,11 @@ async def entrypoint(ctx: JobContext):
                     # l'avoir deja affichee, et il a raison, mais plus personne ne la voit.
                     rejoue["sid"] = ""
                     tableau.publier("vider")
-                    # Meme raison qu'a l'ouverture d'une conversation neuve : ce qui
-                    # attendait visait CELLE qu'on quitte.
-                    jetes = agent.file_vider()
-                    if jetes:
-                        tableau.publier("log", niveau="WARNING", source="file",
-                                        texte=f"{jetes} message(s) en attente oubliés avec "
-                                              "la conversation précédente")
+                    if gardes and quittee != sid:
+                        tableau.publier("log", niveau="INFO", source="file",
+                                        texte=f"{gardes} message(s) à la suite restent dans "
+                                              "la conversation précédente, et reviendront "
+                                              "avec elle")
                     tableau.publier("ordre", texte=dit)
                     # Le contexte de Claude est complet des la bascule ; c'est la PAGE qui
                     # restait vide. On relit donc ce que Claude Code a ecrit sur disque, comme
@@ -2391,7 +2577,10 @@ async def entrypoint(ctx: JobContext):
                     # moins que reprendre depuis le terminal, pour la meme action.
                     asyncio.create_task(_rejouer_historique(sid))
                     publier_conversations()
+                    if agent.file_reprendre(sid):
+                        await agent.file_partir()
                 else:
+                    agent.file_reprendre(quittee)
                     tableau.publier("log", niveau="WARNING", source="session",
                                     texte="reprise impossible — voir les erreurs ci-dessus")
         elif nom == "jointes":
@@ -2465,14 +2654,17 @@ async def entrypoint(ctx: JobContext):
             agent._tour_vocal = False
             session.generate_reply(user_input=propos, input_modality="text")
         elif nom == "file":
-            # Agir sur ce qui attend. Deux ordres seulement, parce qu'il n'y a que deux
-            # choses a vouloir : reprendre un message pour le corriger, ou le jeter. Le
+            # Agir sur ce qui attend : reprendre un message pour le corriger, le jeter, ou
+            # faire partir celui qu'une longue fermeture a retenu. Le
             # texte revient a la page, qui le remet dans la barre — elle l'a deja sous la
             # main, mais le faire dire par l'agent garde UN seul detenteur de la file.
             ordre = str(donnees.get("ordre") or "")
             try:
                 i = int(donnees.get("i"))
             except (TypeError, ValueError):
+                return
+            if ordre == "envoyer":
+                await agent.file_envoyer(i)
                 return
             parti = agent.file_retirer(i)
             if parti and ordre == "rendre":
@@ -2716,8 +2908,8 @@ async def entrypoint(ctx: JobContext):
             # Remettre CETTE conversation sur le code ecrit. L'agent ne peut pas se relancer
             # lui-meme — il mourrait avant d'avoir rouvert quoi que ce soit — donc l'ordre
             # part a systemd, qui lui survit, et le script reprend l'identifiant de session
-            # pour que le fil ne soit pas perdu. Deux a trois secondes de coupure, et la page
-            # se rebranche seule : c'est la meme interruption qu'un rechargement.
+            # pour que le fil ne soit pas perdu. Le script attend que le tour et le fond
+            # soient finis : rien n'est coupe, et la file, ecrite sur le disque, part apres.
             projet = os.environ.get("VOIX_UI_PORTFILE", "")
             projet = (os.path.basename(projet).removeprefix("claude-talk-")
                       .removesuffix(".port")) if projet else ""
@@ -2726,16 +2918,21 @@ async def entrypoint(ctx: JobContext):
                                 texte="impossible de savoir quelle session relancer "
                                       "(VOIX_UI_PORTFILE absent)")
             else:
-                tableau.publier("ordre", texte="je relance la conversation sur le code écrit "
-                                               "— elle revient dans quelques secondes.")
+                tableau.publier("ordre", texte=(
+                    "mise à jour programmée : elle attend la fin du travail en cours, sans "
+                    "rien couper. Ce qui est à la suite part juste après."
+                    if worker.occupe or agent._fond_en_cours() else
+                    "je relance la conversation sur le code écrit — elle revient dans "
+                    "quelques secondes."))
+                agent.maj_demander()
                 r = await asyncio.create_subprocess_exec(
                     os.path.expanduser("~/.local/bin/claude-talk-redeployer"), projet,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
                 sortie, _ = await r.communicate()
                 if r.returncode != 0:
-                    tableau.publier("erreur", niveau="WARNING", source="deploiement",
-                                    texte="la relance n'a pas pu être programmée : "
-                                          + sortie.decode("utf-8", "replace").strip()[:200])
+                    await agent.maj_abandonner(
+                        "la relance n'a pas pu être programmée : "
+                        + sortie.decode("utf-8", "replace").strip()[:200])
         elif nom == "compacter":
             message = await worker.compacter()
             if message:
@@ -2878,6 +3075,8 @@ async def entrypoint(ctx: JobContext):
     asyncio.create_task(quota.boucle())
     if config.STT_ENGINE in ("auto", "local"):
         asyncio.create_task(stt_local.precharger())
+    if agent._file:
+        asyncio.create_task(agent.file_relancer())
     await session.say(
         (f"on reprend la conversation dans {Path(config.WORKDIR).name}."
          if config.REPRENDRE else

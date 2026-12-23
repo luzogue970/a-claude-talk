@@ -5255,7 +5255,9 @@ function testerVersionEnService() {
     pan.hidden = false; dessinerDeploiement();
     const maj = Array.from(pan.children || [])
       .filter(c => (c.className || '') === 'maj');
-    return { html: pan.innerHTML || '', maj: maj.length ? maj[0] : null };
+    // Le DERNIER : dans ce banc, `innerHTML = ''` ne vide pas `children`, donc le premier
+    // est celui d'une ouverture passee — il dirait toujours ce que le bouton disait alors.
+    return { html: pan.innerHTML || '', maj: maj.length ? maj[maj.length - 1] : null };
   };
   const lu = () => ({
     num: (b.querySelector('.num').textContent || ''),
@@ -5302,6 +5304,36 @@ function testerVersionEnService() {
        'et il nomme la version qu on prendrait (' + (o.maj.title || '') + ')');
   dire(/3 commits/.test(o.html), 'en disant combien de commits separent les deux');
   pan.hidden = true;
+
+  // --- la mise a jour demandee pendant un tour ---------------------------------------
+  // Le 23 decembre 2026 elle coupait le tour ; maintenant elle l'attend, donc la page doit
+  // dire que l'appui est pris en compte — meme apres etre parti et revenu.
+  const debutAvant = debutTravail;
+  debutTravail = Date.now();
+  recevoir({ genre: 'maj', voulue: true });
+  o = ouvrir();
+  dire(o.maj.disabled === true && /fin de ce tour/.test(o.maj.textContent || ''),
+       'demandee pendant un tour, le bouton dit quand elle se fera ('
+       + (o.maj.textContent || '') + ')');
+  dire(/⟳/.test(lu().num), 'et la pastille le dit sans rien ouvrir (' + lu().num + ')');
+  debutTravail = null;
+  o = ouvrir();
+  dire(/en cours/.test(o.maj.textContent || ''), 'le tour fini, elle est en cours');
+  recevoir({ genre: 'maj', voulue: false });
+  o = ouvrir();
+  dire(!o.maj.disabled && /mettre à jour/.test(o.maj.textContent || ''),
+       'renoncee, on peut la redemander');
+  dire(!/perdue/.test(o.maj.title || ''), 'et le bouton n annonce plus aucune perte');
+  debutTravail = debutAvant;
+  pan.hidden = true;
+
+  // Un message laisse par une longue fermeture ne part pas seul : il offre de partir.
+  recevoir({ genre: 'file', blocage: '', messages: [
+    { texte: 'vieille tache', images: 0, retenu: true }, { texte: 'du jour', images: 0 }] });
+  const zf = document.getElementById('file').innerHTML || '';
+  dire((zf.match(/data-ordre="envoyer"/g) || []).length === 1 && /gardé/.test(zf),
+       'le message garde d une ancienne fermeture offre « envoyer », et lui seul');
+  recevoir({ genre: 'file', blocage: '', messages: [] });
 
   // --- une conversation qui vient de demarrer ---------------------------------------
   majDeploiement({ version: '0.45.1', version_disque: '0.45.1', commit: 'abc12345',

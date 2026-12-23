@@ -320,6 +320,24 @@ pas devient un champ que quelqu'un d'autre reconstruit mal.
 (`textes`) ; `pleine` lui dit de ne pas envoyer, parce que `/commande` répond « reçu » même
 quand le message est rendu à la barre. Renommer un champ lui ferait croire ses lots partis.
 
+**`durable` y dit que la file survit à une fermeture**, et `claude-talk-redeployer` s'y fie :
+vrai, la mise à jour passe **devant** la file ; faux ou absent, elle attend qu'elle soit vide.
+
+## Ce qui est à la suite survit à une mise à jour
+
+Le 23 décembre 2026, « mettre à jour » a coupé un tour et effacé la consigne mise à la
+suite : la file ne vivait qu'en mémoire, et rien ne l'a dit.
+
+- **La file est écrite à chaque changement**, dans `conversations/attente/<session>.json`
+  (`journal.garder_file`), et repart seule à la réouverture de **cette** session. Un message
+  n'en sort qu'une fois son tour **reçu** par `claude`, pas quand on l'envoie.
+- **Après six heures de fermeture, elle ne part plus seule** (`FILE_FRAICHE_S`) : le message
+  s'affiche « gardé », avec un bouton. Une consigne d'avant-hier exécutée au réveil surprend.
+- **« Mettre à jour » attend la fin du tour** et retient la file entre-temps : sans cela le
+  message suivant ouvrirait un tour neuf, et la mise à jour n'arriverait jamais.
+- **Le fichier de port n'appartient qu'à l'agent dont c'est le port** : ce qu'une conversation
+  lance hérite de `VOIX_UI_PORTFILE`, et ses tests y écrivaient le leur.
+
 ## Changer de modèle ou d'effort peut être REFUSÉ, et un refus se dit
 
 Les deux bascules parlent à l'autre bout, et l'autre bout peut dire non :
