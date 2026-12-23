@@ -4418,13 +4418,18 @@ async function testerAudioToujours() {
   // 3. Le flux part et ne finit JAMAIS : ni `ended`, ni `error`. C est la forme la plus
   //    proche du symptome decrit — le bouton reste « en lecture » pour de bon, et seul un
   //    rechargement de la page rend le son utilisable.
+  //
+  //    Le delai laisse une vraie marge entre « pas encore » et « trop tard ». A 10 ms, la
+  //    suite est tombee le 23 decembre 2026 sur une machine a 14 de charge : les dix
+  //    millisecondes etaient passees AVANT qu on regarde, et elle accusait du code sain.
   const demarrage = DEMARRAGE_MAX;
-  DEMARRAGE_MAX = 10;
+  DEMARRAGE_MAX = 400;
+  const apresLeDelai = () => dormir(DEMARRAGE_MAX + 200);
   audioSansFin = true;
   await relancer();
   dire(joues.length >= 1, 'le flux part');
   dire(!repliEntendu(), 'et on ne replie pas tout de suite : on lui laisse sa chance');
-  await dormir(60);
+  await apresLeDelai();
   dire(repliEntendu(),
        'mais un son qui ne demarre pas finit par rendre la main a la voix du navigateur');
 
@@ -4432,7 +4437,7 @@ async function testerAudioToujours() {
   //    un defaut par un pire : une reponse longue hachee en plein milieu.
   await relancer();
   lecteur.currentTime = 3;
-  await dormir(60);
+  await apresLeDelai();
   dire(!repliEntendu(), 'une lecture qui AVANCE n est jamais coupee par le garde-fou');
   lecteur.currentTime = 0;
   audioSansFin = false;

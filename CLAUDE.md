@@ -289,6 +289,11 @@ et `inactif` sous la main, et aucun des deux ne date un tour.
 Ce qui regarde une session de l'extérieur n'a que ce fichier. Un champ qu'on n'y publie
 pas devient un champ que quelqu'un d'autre reconstruit mal.
 
+**`file` est un contrat avec le tableau de bord.** Il met ses lots à la suite
+(`/commande {"cmd":"texte","suite":true}`) et les y retrouve par le début de chaque message
+(`textes`) ; `pleine` lui dit de ne pas envoyer, parce que `/commande` répond « reçu » même
+quand le message est rendu à la barre. Renommer un champ lui ferait croire ses lots partis.
+
 ## Changer de modèle ou d'effort peut être REFUSÉ, et un refus se dit
 
 Les deux bascules parlent à l'autre bout, et l'autre bout peut dire non :

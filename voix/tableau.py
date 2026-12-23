@@ -1081,6 +1081,15 @@ class Tableau:
                 # quelque chose d'utile à qui regarde de loin.
                 "texte": (((etat.get("file") or {}).get("messages") or [{}])[0]
                           .get("texte") or "")[:200],
+                # Le debut de CHACUN, dans l'ordre. Le tableau de bord y reconnait le lot
+                # qu'il a mis a la suite : sans ca, un message parti AVANT le sien passait
+                # pour lui, et le lot etait annonce fini sans avoir commence (mesure le
+                # 23 decembre 2026 sur piano, ou un message dicte attendait deja).
+                "textes": [str(m.get("texte") or "")[:80]
+                           for m in ((etat.get("file") or {}).get("messages") or [])],
+                # Un message de plus serait rendu a la barre de la page, pas mis en file :
+                # qui envoie du dehors doit le savoir AVANT, il ne verrait pas la barre.
+                "pleine": bool((etat.get("file") or {}).get("pleine")),
                 # Vide quand rien ne la retient. Non vide, c'est une file qui ne partira
                 # PAS toute seule — une question de Claude, un mur de quota — et c'est
                 # l'information qui manquerait le plus de l'extérieur.

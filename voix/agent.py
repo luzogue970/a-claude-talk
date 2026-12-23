@@ -716,6 +716,7 @@ class Voix(Agent):
                    messages=[{"texte": m["texte"], "quand": m["quand"],
                               "images": len(m["jointes"])} for m in self._file],
                    total=len(self._file),
+                   pleine=len(self._file) >= self.FILE_MAX,
                    blocage=self._file_blocage() if blocage is None else blocage)
 
     def file_ajouter(self, texte: str, jointes: list[str] | None = None) -> bool:

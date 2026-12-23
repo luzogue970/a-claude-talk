@@ -265,7 +265,8 @@ async def ti_etat_json():
         async with aiohttp.ClientSession() as s:
             async with s.get(url + "/etat.json") as r:
                 d = json.loads(await r.text())
-            dire(d["file"] == {"n": 0, "texte": "", "blocage": ""},
+            dire(d["file"] == {"n": 0, "texte": "", "textes": [], "pleine": False,
+                               "blocage": ""},
                  "rien en attente, et le champ existe quand même : un champ absent est un "
                  "champ que quelqu'un d'autre reconstruit mal")
 
@@ -280,6 +281,27 @@ async def ti_etat_json():
             dire(d["file"]["texte"] == "reprends le bug du micro",
                  "et c'est le PROCHAIN qui est nommé, pas le dernier arrivé")
             dire(d["file"]["blocage"] == "", "rien ne la retient")
+            dire(d["file"]["textes"] == ["reprends le bug du micro", "puis range les imports"],
+                 "et chacun est nommé, dans l'ordre : le tableau y retrouve le lot qu'il a "
+                 "mis à la suite, même derrière un message dicté avant lui")
+            dire(d["file"]["pleine"] is False, "il reste de la place")
+
+            # La vraie file, remplie jusqu'au bout par le vrai agent, publiée dans le vrai
+            # tableau : c'est le contrat, pas une copie du dictionnaire.
+            v = agent_nu(occupe=True)
+            v._tableau = t
+            v._voir = lambda genre, **champs: t.publier(genre, **champs)
+            for i in range(v.FILE_MAX):
+                v.file_ajouter(f"[Lot 20261223-{i} — une tâche] " + "x" * 200)
+            async with s.get(url + "/etat.json") as r:
+                d = json.loads(await r.text())
+            dire(d["file"]["pleine"] is True and len(d["file"]["textes"]) == v.FILE_MAX,
+                 "pleine, elle le dit : un lot lancé du tableau serait sinon rendu à la "
+                 "barre d'une page que personne ne regarde")
+            dire(d["file"]["textes"][3].startswith("[Lot 20261223-3 ")
+                 and all(len(x) <= 80 for x in d["file"]["textes"]),
+                 "le début suffit à reconnaître un lot, et la réponse ne grossit pas de dix "
+                 "messages entiers relus toutes les deux secondes")
 
             t.publier("file", total=1, blocage="Claude attend ta réponse — la file part après",
                       messages=[{"texte": "x", "quand": time.time(), "images": 0}])
