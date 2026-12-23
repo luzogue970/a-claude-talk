@@ -22,7 +22,10 @@ os.environ.setdefault("VOIX_WORKDIR", os.path.dirname(os.path.dirname(os.path.ab
 # existait deja et qu'il l'avait cree, alors que le test venait de l'effacer. La suite
 # passait donc au premier lancement dans un dossier vierge et echouait a tous les
 # suivants, ce qui se lit exactement comme une regression du code.
-os.environ.setdefault("VOIX_NOUVELLE", "1")
+os.environ["VOIX_NOUVELLE"] = "1"
+# Lancée depuis une conversation reprise, la suite héritait de son identifiant, qui passe
+# devant VOIX_NOUVELLE : ses consignes partaient dans cette vraie conversation.
+os.environ.pop("VOIX_REPRENDRE", None)
 
 from livekit.agents import AgentSession  # noqa: E402
 
@@ -253,4 +256,5 @@ async def main():
     return 1 if ko else 0
 
 
-sys.exit(asyncio.run(main()))
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

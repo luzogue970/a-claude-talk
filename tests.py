@@ -137,9 +137,13 @@ def environnement(bac: str) -> dict:
     Une conversation prête à tout ce qu'elle lance son port et le fichier où il est écrit :
     les tableaux d'essai y écrivaient le leur, et le tableau de bord allait frapper chez eux.
     Les files d'essai vont dans un bac : au vrai endroit, elles reviendraient dans une vraie
-    conversation."""
-    env = {**os.environ, "VOIX_ATTENTE": bac}
-    for heritee in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE"):
+    conversation.
+
+    Et toujours une conversation NEUVE : le 23 décembre 2026, quatre consignes d'essai ont été
+    envoyées au vrai Claude dans la conversation ouverte, et s'y sont affichées sous « toi ».
+    `VOIX_REPRENDRE`, héritée, passe devant `VOIX_NOUVELLE` : il faut l'ôter ET poser l'autre."""
+    env = {**os.environ, "VOIX_ATTENTE": bac, "VOIX_NOUVELLE": "1"}
+    for heritee in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE", "VOIX_REPRENDRE"):
         env.pop(heritee, None)
     return env
 

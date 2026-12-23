@@ -5,6 +5,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 os.environ.setdefault("VOIX_WORKER_MODEL", "claude-haiku-5-5")
 os.environ.setdefault("VOIX_WORKER_EFFORT", "low")
 os.environ.setdefault("VOIX_WORKDIR", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Conversation neuve, jamais celle de l'utilisateur : voir test_boucle.py.
+os.environ["VOIX_NOUVELLE"] = "1"
+os.environ.pop("VOIX_REPRENDRE", None)
 
 import config
 from worker import Worker
@@ -50,4 +53,5 @@ async def main():
     await w.stop()
     if pp.client: await pp.client.disconnect()
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

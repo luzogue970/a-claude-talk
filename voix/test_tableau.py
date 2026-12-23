@@ -1528,8 +1528,40 @@ async def un_tableau_d_essai_ne_vole_pas_le_fichier_de_port():
                     os.environ[c] = v
 
 
+def une_suite_ne_parle_jamais_dans_ma_conversation():
+    """23 decembre 2026 : « Compte les fichiers Python… » et trois autres consignes d'essai
+    affichees sous « toi » dans la conversation ouverte, envoyees au vrai Claude."""
+    print("\n=== une suite de tests ne parle jamais dans ma conversation ===")
+    import subprocess
+    racine = Path(__file__).resolve().parent
+    sys.path.insert(0, str(racine.parent))
+    import tests
+    avant = os.environ.get("VOIX_REPRENDRE")
+    os.environ["VOIX_REPRENDRE"] = "ma-conversation"
+    try:
+        env = tests.environnement("/tmp")
+        herite = {**os.environ}
+        herite.pop("VOIX_NOUVELLE", None)
+        dire("VOIX_REPRENDRE" not in env and env.get("VOIX_NOUVELLE") == "1",
+             "la commande unique ouvre toujours une conversation neuve")
+        # Les deux qui parlent au vrai Claude se lancent aussi a la main, sans tests.py.
+        for suite in ("test_boucle", "test_noyau"):
+            r = subprocess.run(
+                [sys.executable, "-c", f"import {suite}; from worker import Worker; "
+                 "print('REPRIS', Worker()._a_reprendre())"],
+                cwd=racine, env=herite, capture_output=True, text=True, timeout=60)
+            dire("REPRIS None" in r.stdout,
+                 f"{suite} lancee a la main n'ecrit pas dans ma conversation "
+                 f"({(r.stdout or r.stderr).strip()[-120:]})")
+    finally:
+        os.environ.pop("VOIX_REPRENDRE", None)
+        if avant is not None:
+            os.environ["VOIX_REPRENDRE"] = avant
+
+
 async def principal():
     logging.disable(logging.CRITICAL)  # le traceback attendu n'a pas a polluer la sortie
+    une_suite_ne_parle_jamais_dans_ma_conversation()
     await une_commande_qui_leve_ne_tue_pas_la_socket()
     await une_commande_avant_l_agent_attend()
     await la_reprise_dit_sur_quoi_on_retombe()
