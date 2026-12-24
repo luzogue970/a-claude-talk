@@ -114,6 +114,8 @@ SUITES = [
      "ce qu'une réponse propose ne tombe pas dans le flux : repéré, listé, tranché", False),
     ("jointes", "test_jointes.py", "py",
      "les photos envoyées se voient après coup, et la route qui les sert ne sort pas du dossier", False),
+    ("pause-quota", "test_pause_quota.py", "py",
+     "quota plein : les tâches ajoutées passent après celle qui a été interrompue", False),
     ("file-attente", "test_file_attente.py", "py",
      "« à la suite » : la tâche suivante part dans un tour NEUF, pas dans celui qui tourne",
      False),

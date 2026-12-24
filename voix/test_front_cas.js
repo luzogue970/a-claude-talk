@@ -5482,6 +5482,20 @@ function testerALaSuite() {
   emettre({ genre: 'travail', actif: false });
   dire(btn.textContent === 'envoyer', 'le tour fini, le bouton redevient « envoyer »');
   dire(maintenant.hidden === true, 'et « maintenant » s en va avec lui');
+
+  // En pause faute de quota, rien ne tourne : le bouton disait « envoyer », et la tache
+  // ajoutee prenait la place de celle qui attendait de reprendre.
+  emettre({ genre: 'attente_quota', actif: true, quand: 1, texte: 'reprise prevue' });
+  dire(btn.textContent === 'à la suite' && /tâche en pause/.test(btn.title || ''),
+       'en pause faute de quota, le bouton met a la suite (' + btn.textContent + ')');
+  dire(maintenant.hidden === false, 'et « maintenant » reste possible');
+  envoyes.length = 0;
+  composer.onsubmit({ preventDefault() {} });
+  dire((envoyes.find(o => o.cmd === 'texte') || {}).suite === true,
+       'la tache ajoutee part a la suite, pas contre le mur');
+  champ.value = 'autre chose';
+  emettre({ genre: 'attente_quota', actif: false, quand: 0, texte: '' });
+  dire(btn.textContent === 'envoyer', 'le quota revenu, le bouton redevient « envoyer »');
   champ.value = '';
 }
 

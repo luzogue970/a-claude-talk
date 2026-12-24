@@ -9,6 +9,7 @@ last paragraph of text.
 """
 
 import asyncio
+import dataclasses
 import json
 import re
 import time
@@ -915,6 +916,17 @@ class Worker:
     # est exactement le bruit qu'on apprend a ne plus lire. Pose sur la CLASSE pour la
     # raison dite plus haut : plusieurs tests construisent un worker par `__new__`.
     _mur_annonce = False
+    # La tache coupee qui doit repartir AVANT tout le reste, tant qu'elle n'est pas repartie.
+    # Pendant cette attente `occupe` est faux : sans ces champs la conversation avait l'air
+    # libre, et ce qu'on mettait a la suite partait aussitot — contre le mur, et a la place
+    # de la tache coupee, dont la reprise s'effacait en silence.
+    _interrompu = None
+    _pause = False
+    _pause_mur = False
+    _pause_quand = 0.0
+    _reveil = None
+    # Qui prevenir quand la pause commence ou finit. Pose par l'agent, qui tient la file.
+    a_la_pause = None
     # L'identifiant du message que l'API est en train d'ecrire.
     _rid = ""
 
@@ -1759,6 +1771,104 @@ class Worker:
             # tour en cours ne se finira plus et que la page doit cesser de l'attendre.
             self._clore_sur_panne("Claude Code a fermé le flux")
 
+    @property
+    def en_pause(self) -> bool:
+        """Une tache coupee attend de repartir : quota plein, ou liaison qui revient."""
+        return bool(self._pause or self._mur_annonce)
+
+    def _prevenir_pause(self, libre: bool = False):
+        if not self.a_la_pause:
+            return
+        try:
+            self.a_la_pause(libre)
+        except Exception:
+            log.exception("la file n'a pas su que la pause a change")
+
+    def _fin_de_pause(self, libre: bool = False):
+        """La tache coupee est repartie, ou il n'y a plus rien a reprendre.
+
+        `libre` : personne ne tourne derriere, donc c'est maintenant que la file peut partir.
+        """
+        if not self.en_pause and self._interrompu is None:
+            return
+        mur = self._pause_mur or self._mur_annonce
+        reveil, self._reveil = self._reveil, None
+        self._pause = self._pause_mur = self._mur_annonce = False
+        self._interrompu, self._pause_quand = None, 0.0
+        if reveil and reveil is not asyncio.current_task() and not reveil.done():
+            reveil.cancel()
+        # Un etat qui reste allume apres coup ment aussi longtemps que la session vit : le
+        # superviseur croirait un rendez-vous en cours et ne fermerait plus jamais cette
+        # conversation-la.
+        if mur:
+            self._voir("attente_quota", actif=False, quand=0.0, texte="")
+        self._prevenir_pause(libre)
+
+    def _programmer(self, mort: Journal, attente_mur: float | None = None):
+        """Prendre rendez-vous avec la tache coupee.
+
+        L'etat est pose ICI et non dans la reprise : entre les deux la conversation aurait
+        l'air libre, et un message glisse a ce moment-la partirait a sa place.
+        """
+        self._interrompu, self._pause = mort, True
+        self._pause_mur = attente_mur is not None
+        self._pause_quand = time.time() + (attente_mur or 0.0)
+        self._reveil = asyncio.get_running_loop().create_task(
+            self._reprendre(mort, attente_mur))
+
+    def oublier_la_pause(self):
+        """On quitte cette conversation : sa tache coupee ne doit pas partir dans l'autre."""
+        self._fin_de_pause()
+
+    def _rendre_au_mur(self, mort: Journal, quand: float, texte: str):
+        """S'arreter au pied du mur sans se reveiller soi-meme, mais en le disant."""
+        self._interrompu, self._pause_quand = mort, quand
+        self._mur_annonce = True
+        self._voir("attente_quota", actif=True, quand=quand, texte=texte)
+        self._prevenir_pause()
+
+    def pause_a_garder(self) -> dict | None:
+        """De quoi retrouver la pause apres une fermeture. None s'il n'y en a pas."""
+        if not self.en_pause:
+            return None
+        mort = self._interrompu
+        return {"quand": self._pause_quand, "mur": self._pause_mur or self._mur_annonce,
+                "coupee": mort is not None,
+                "question": mort.question if mort else "",
+                "blanc": bool(mort and mort.tour_blanc())}
+
+    def reposer_la_pause(self, garde: dict) -> bool:
+        """Reprendre le rendez-vous d'un agent ferme pendant la pause."""
+        if self.en_pause or self.occupe:
+            return False
+        mur = bool(garde.get("mur"))
+        try:
+            quand = float(garde.get("quand") or 0.0)
+        except (TypeError, ValueError):
+            quand = 0.0
+        # `duree_s` n'est pose que pour un tour blanc : c'est ce qui fait reposer la
+        # question telle quelle au lieu de demander de reprendre un travail jamais commence.
+        mort = Journal(question=str(garde.get("question") or ""),
+                       api_statut=429 if mur else None,
+                       duree_s=0.0 if garde.get("blanc") else None)
+        reste = quand - time.time()
+        if mur and (not quand or reste > ATTENTE_QUOTA_MAX):
+            self._rendre_au_mur(mort, quand, f"reprise prévue {_dire_heure(quand)}" if quand
+                                else "heure de réouverture inconnue")
+        else:
+            self._programmer(mort, max(5.0, reste) if mur else None)
+        if not garde.get("coupee"):
+            # Arretee a la main pendant la pause : il ne reste que l'heure a attendre.
+            self._interrompu = None
+        return True
+
+    def _relance_de(self, mort: Journal, raison: str) -> str:
+        # Un tour blanc n'a rien commence : il n'y a aucun « la ou tu en etais » ou
+        # repartir. On REPOSE la question — c'est elle qui a ete avalee, c'est elle qui
+        # doit etre rejouee, et telle quelle pour que la reponse soit celle attendue.
+        return (mort.question if mort.tour_blanc() and mort.question
+                else RELANCE_APRES_PANNE.format(raison=raison))
+
     async def _reprendre(self, mort: Journal, attente_mur: float | None = None):
         """Repartir la ou le tour s'est fait couper, sans rien demander a personne.
 
@@ -1782,6 +1892,8 @@ class Worker:
             sur = RELANCES_MAX
         raison = mort.pourquoi_arrete() or "la liaison a lâché"
         reprise_a = time.time() + attente
+        moi = self._reveil = asyncio.current_task()
+        self._pause, self._pause_mur, self._pause_quand = True, mur, reprise_a
         if mur:
             self._voir("reprise_auto", essai=rang, sur=sur, attente=round(attente),
                        mur=True, quand=reprise_a,
@@ -1793,8 +1905,10 @@ class Worker:
             self._voir("reprise_auto", essai=rang, sur=sur, attente=attente,
                        texte=(f"{raison} — je reprends tout seul dans {attente} s "
                               f"(essai {rang}/{sur}), sans rien te redemander."))
+        self._prevenir_pause()
         log.warning("reprise auto %s %s/%s dans %ss — %s",
                     "après le mur" if mur else "", rang, sur, round(attente), raison)
+        libre = False
         try:
             if mur:
                 await self._patienter(attente)
@@ -1803,16 +1917,17 @@ class Worker:
             # Pendant l'attente, tout a pu changer : j'ai pu parler, arreter, ou fermer. Une
             # reprise qui s'empile sur un tour vivant ferait exactement le degat qu'elle
             # pretend reparer.
-            if self.occupe or self.arret_demande or not self.client:
+            if (self.occupe or self.arret_demande or not self.client
+                    or self._interrompu is not mort):
                 log.info("reprise auto abandonnee : le tour a repris sans elle")
+                libre = not self.occupe
                 return
-            # Un tour blanc n'a rien commence : il n'y a aucun « la ou tu en etais » ou
-            # repartir. On REPOSE la question — c'est elle qui a ete avalee, c'est elle qui
-            # doit etre rejouee, et telle quelle pour que la reponse soit celle attendue.
-            relance = (mort.question if mort.tour_blanc() and mort.question
-                       else RELANCE_APRES_PANNE.format(raison=raison))
-            await self.envoyer(relance, reprise=mort, mur=mur)
+            await self.envoyer(self._relance_de(mort, raison), reprise=mort, mur=mur)
         except asyncio.CancelledError:
+            # L'agent se ferme. La pause reste telle qu'ecrite sur le disque : la clore ici
+            # effacerait la tache coupee juste avant qu'on ait besoin de la retrouver.
+            if self._reveil is moi:
+                self._reveil = None
             raise
         except Exception as exc:
             # Si la reprise elle-meme casse, le tour mort n'a toujours pas rendu de bilan :
@@ -1824,11 +1939,10 @@ class Worker:
             mort.murs = MURS_MAX
             await self.events.put(("fin", mort))
         finally:
-            # Un etat qui reste allume apres coup ment aussi longtemps que la session vit :
-            # le superviseur croirait un rendez-vous en cours et ne fermerait plus jamais
-            # cette conversation-la.
-            if mur:
-                self._voir("attente_quota", actif=False, quand=0.0, texte="")
+            # Seulement si la pause est encore la mienne : un message envoye entre-temps l'a
+            # deja close, et le mur suivant a pu en ouvrir une autre.
+            if self._reveil is moi:
+                self._fin_de_pause(libre)
 
     async def _patienter(self, attente: float):
         """Dormir longtemps en le redisant. Le pouls du serveur tient la liaison, pas la
@@ -1965,16 +2079,19 @@ class Worker:
                 # main au reveil. Le message, c'est lui qui le refera — et un tour neuf
                 # repart avec `murs` a zero, donc une attente de plus lui est permise.
                 reprise_a = time.time() + attente
-                self._voir("attente_quota", actif=True, quand=reprise_a,
-                           texte=f"reprise prévue {_dire_heure(reprise_a)}")
-                self._mur_annonce = True
+                self._rendre_au_mur(journal_, reprise_a,
+                                    f"reprise prévue {_dire_heure(reprise_a)}")
                 return False
-            asyncio.get_running_loop().create_task(self._reprendre(journal_, attente))
+            self._programmer(journal_, attente)
             return True
         if journal_.relances >= RELANCES_MAX:
             log.warning("tour abandonne apres %s reprises", journal_.relances)
+            if mur_de_quota(journal_):
+                # Un mur dont on ignore l'heure reste un mur : rendre la parole sans le dire
+                # laisserait la file se vider contre lui, un message perdu par refus.
+                self._rendre_au_mur(journal_, 0.0, "heure de réouverture inconnue")
             return False
-        asyncio.get_running_loop().create_task(self._reprendre(journal_))
+        self._programmer(journal_)
         return True
 
     async def _veiller_le_tour(self):
@@ -2494,6 +2611,22 @@ class Worker:
                 return
         self.arret_demande = False
         if not self.occupe:
+            coupee = self._interrompu
+            question = None
+            if reprise is None and coupee is not None:
+                # Ecrire « maintenant » pendant la pause ne remplace pas la tache coupee : ça
+                # la relance avec ce mot en plus, comme « maintenant » pendant un tour. Les
+                # compteurs repartent : c'est une demande neuve.
+                raison = coupee.pourquoi_arrete() or "la liaison a lâché"
+                question = f"{coupee.question} / {texte}".strip(" /")
+                texte = f"{self._relance_de(coupee, raison)}\n\nEt j'ajoute ceci :\n{texte}"
+                reprise = dataclasses.replace(coupee, question=question, relances=0, murs=0,
+                                              bascules=0)
+                if self._reveil is None:
+                    # La parole avait ete rendue : ce debut-la a deja eu son bilan.
+                    reprise = dataclasses.replace(reprise, outils=[], textes=[], reponses=[],
+                                                  refus=[])
+                mur, bascule = False, False
             # TROIS compteurs, parce que trois pannes : une coupure se retente vite et
             # trois fois, un mur de quota s'attend une fois et longtemps, des credits
             # epuises se contournent une fois en changeant de modele. Les melanger
@@ -2509,7 +2642,7 @@ class Worker:
                 question=reprise.question, outils=list(reprise.outils),
                 textes=list(reprise.textes), reponses=list(reprise.reponses),
                 refus=list(reprise.refus),
-                relances=reprise.relances + (0 if (mur or bascule) else 1),
+                relances=reprise.relances + (0 if (mur or bascule or question) else 1),
                 murs=reprise.murs + (1 if mur else 0),
                 bascules=reprise.bascules + (1 if bascule else 0)))
             self.occupe = True
@@ -2523,9 +2656,7 @@ class Worker:
             # ferait dire a la carte « arretee par le quota » sur une conversation en train
             # de travailler, et le superviseur fermerait la session quatre-vingt-dix minutes
             # apres une remise a zero deja passee.
-            if self._mur_annonce:
-                self._voir("attente_quota", actif=False, quand=0.0, texte="")
-                self._mur_annonce = False
+            self._fin_de_pause()
         else:
             self.journal.question = f"{self.journal.question} / {texte}".strip(" /")
         await self.client.query(texte)
@@ -2710,6 +2841,8 @@ class Worker:
         # garder afficherait, sur la conversation qu'on vient d'ouvrir, du travail qui n'est
         # ni le sien ni vivant.
         self._fond_tout_fermer("on a changé de conversation")
+        # Sa tache coupee reste la sienne : relancee ici, elle partirait dans l'autre.
+        self._fin_de_pause()
 
         if ancienne_pompe:
             ancienne_pompe.cancel()
@@ -2753,6 +2886,7 @@ class Worker:
         self.journal = Journal()
         self._pompe = asyncio.create_task(self._drainer())
         self._fond_tout_fermer("on a ouvert une conversation neuve")
+        self._fin_de_pause()
 
         if ancienne_pompe:
             ancienne_pompe.cancel()
@@ -2790,6 +2924,11 @@ class Worker:
         """
         self.occupe = False
         self.arret_demande = True
+        # Arreter pendant la pause renonce a la tache coupee, pas a la file : le rendez-vous
+        # tient, et c'est elle qui partira a l'heure dite.
+        if self._interrompu is not None:
+            self._interrompu = None
+            self._prevenir_pause()
         self._voir("travail", actif=False)
         if not self.client:
             return

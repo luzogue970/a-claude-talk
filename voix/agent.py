@@ -68,7 +68,7 @@ from intentions import modele_demande, reconnaitre
 from porte_parole import PorteParole
 from quota import Quota
 from tableau import Tableau, resume_du_fond
-from worker import Worker
+from worker import Worker, _dire_heure
 
 log = logging.getLogger("voix")
 # Les plugins de reconnaissance s'importent ICI, sur le fil principal, et pas au moment de
@@ -124,6 +124,7 @@ class Voix(Agent):
         self.conv = conversation
         self._amorcer_etat()
         worker.a_la_session = self.file_rattacher
+        worker.a_la_pause = self.file_pause
 
     def _amorcer_etat(self) -> None:
         """Tout l'etat interne, en un seul endroit.
@@ -605,12 +606,26 @@ class Voix(Agent):
         #
         # Placée APRÈS les permissions et les ordres locaux : « arrête » et « oui » doivent
         # continuer de passer, ce sont des réactions, pas des tâches à relire.
-        auto = config.RETENIR_SI_OCCUPE and self.worker.occupe
+        #
+        # Pareil quand une tache coupee attend le retour du quota : la phrase se relit, puis
+        # la barre la met a la suite.
+        pause = self._en_pause()
+        auto = config.RETENIR_SI_OCCUPE and (self.worker.occupe or pause)
         if (self.retenir or rattrape or auto) and not tape:
             # Pas de ligne « toi » : rien n'a été envoyé. Le texte attend dans la barre, et la
             # ligne « retenu » dit pourquoi — sinon on croit avoir parlé pour rien.
             self._voir("dictee", texte=texte,
                        auto=bool(auto and not (self.retenir or rattrape)))
+            return
+        # Dite et pas tapee : elle ne choisit pas « maintenant », donc elle prend son rang.
+        if pause and not tape and not self.worker.occupe and not self._attend_reponse:
+            jointes, self._jointes = self._jointes, []
+            if self.file_ajouter(texte, jointes):
+                yield self._parler("noté, je le ferai à la suite, quand la tâche en pause "
+                                   "sera finie.")
+            else:
+                self._jointes = jointes
+                self._voir("dictee", texte=texte, raison="file-pleine", auto=False)
             return
 
         # Les photos en attente rejoignent la phrase, quel que soit le canal qui l'a portee.
@@ -732,9 +747,10 @@ class Voix(Agent):
         return True
 
     # --- la file : ce qui attend la fin du tour pour partir dans un tour NEUF ------------
-    # Combien on en garde. Au-dela, c'est qu'on n'a pas voulu une file mais un deversoir :
-    # dix taches qui partiront l'une apres l'autre sans qu'on relise la premiere.
-    FILE_MAX = 10
+    # Combien on en garde. Dix ne suffisaient plus le jour ou la file s'est remplie pendant
+    # une pause de quota : des heures pour y poser « autant de taches qu'on veut ». Reste un
+    # plafond, contre l'envoi en boucle et non contre l'usage.
+    FILE_MAX = 50
 
     def _file_publier(self, blocage: str | None = None):
         """Ce qui attend, pour la page ET pour qui regarde du dehors.
@@ -783,7 +799,11 @@ class Voix(Agent):
 
     def _file_ecrire(self) -> bool:
         """Mettre la file a l'abri. Faux si elle ne survivrait pas a une fermeture."""
-        if not self._file and not self._file_en_route:
+        # La pause se garde meme sans rien a la suite : rouverte, la conversation doit savoir
+        # qu'une tache coupee passe avant ce qu'on y ajoutera.
+        garder = getattr(self.worker, "pause_a_garder", None)
+        pause = garder() if garder else None
+        if not self._file and not self._file_en_route and not pause:
             # `_file_sid` seulement, jamais la session du worker : au moment ou l'on quitte
             # une conversation, celle-ci est encore la sienne, et on effacerait ce qu'on
             # vient justement d'y laisser.
@@ -799,6 +819,7 @@ class Voix(Agent):
             # son premier message passerait pour la reponse.
             "attend": self._attend_reponse,
             "en_route": self._file_en_route,
+            "pause": pause,
             "messages": self._file,
         })
 
@@ -807,6 +828,20 @@ class Voix(Agent):
         if self._file_en_route is not None:
             self._file_en_route = None
             self._file_ecrire()
+
+    def _en_pause(self) -> bool:
+        """Une tache coupee attend-elle de repartir avant tout le reste ?"""
+        return bool(getattr(self.worker, "en_pause",
+                            getattr(self.worker, "_mur_annonce", False)))
+
+    def file_pause(self, libre: bool = False):
+        """La pause commence ou finit : le garder, le montrer, et partir si plus rien ne tourne."""
+        if not self._file:
+            self._file_ecrire()
+            return
+        self._file_publier()
+        if libre:
+            asyncio.create_task(self.file_partir())
 
     def file_rattacher(self, sid: str):
         """La session vient de recevoir son identifiant."""
@@ -826,11 +861,15 @@ class Voix(Agent):
         celle d'a cote le poserait dans un contexte ou il ne veut rien dire. Il reste donc
         sur le disque, au nom de la sienne, et revient avec elle.
         """
-        if self._file:
+        if self._file or self._en_pause():
             self._file_ecrire()
         combien, self._file = len(self._file), []
         self._file_en_route = None
         self._file_sid = None
+        # Apres l'ecriture, avant de publier : la pause part avec la file, sur le disque.
+        # Encore ouverte ici, elle ferait reecrire cette conversation avec une file vide.
+        if hasattr(self.worker, "oublier_la_pause"):
+            self.worker.oublier_la_pause()
         self._file_publier()
         return combien
 
@@ -838,10 +877,17 @@ class Voix(Agent):
         """Retrouver ce qui attendait dans cette conversation. Rend combien."""
         self._file_sid = sid or None
         laissee = journal.file_gardee(sid) or {}
+        pause = laissee.get("pause") if isinstance(laissee.get("pause"), dict) else {}
         try:
-            vieux = time.time() - float(laissee.get("ecrit") or 0) > self.FILE_FRAICHE_S
+            # Une pause de quota dure des heures : la file s'oublie a partir de la
+            # reouverture, pas du moment ou elle a ete ecrite.
+            vieux = (time.time() - max(float(laissee.get("ecrit") or 0),
+                                       float(pause.get("quand") or 0)) > self.FILE_FRAICHE_S)
         except (TypeError, ValueError):
             vieux = True
+        # AVANT la file : c'est elle qui doit repartir la premiere.
+        if pause and not vieux and hasattr(self.worker, "reposer_la_pause"):
+            self.worker.reposer_la_pause(pause)
         retrouves = []
         for m in [laissee.get("en_route"), *(laissee.get("messages") or [])]:
             if isinstance(m, dict) and str(m.get("texte") or "").strip():
@@ -917,7 +963,7 @@ class Voix(Agent):
         while self._maj_voulue:
             await asyncio.sleep(self.MAJ_CADENCE_S)
             if (getattr(self.worker, "occupe", False) or self._fond_en_cours()
-                    or getattr(self.worker, "_mur_annonce", False)):
+                    or self._en_pause()):
                 calme = None
                 continue
             calme = calme or time.monotonic()
@@ -950,8 +996,20 @@ class Voix(Agent):
         if (self._attend_reponse or (self._attente and not occupe)
                 or (ecrit and question_en_plan.attend_une_reponse(ecrit))):
             return "Claude attend ta réponse — la file part après"
-        if getattr(self.worker, "_mur_annonce", False):
-            return "fenêtre de quota pleine — la file part à la réouverture"
+        if self._en_pause():
+            mur = (getattr(self.worker, "_pause_mur", False)
+                   or getattr(self.worker, "_mur_annonce", False))
+            coupee = getattr(self.worker, "_interrompu", None) is not None
+            quand = getattr(self.worker, "_pause_quand", 0.0)
+            if not mur:
+                return "la tâche coupée reprend d'abord — la file part après"
+            if not quand:
+                return ("quota plein, heure de retour inconnue — un message envoyé "
+                        "« maintenant » relance, la file part après")
+            if not coupee:
+                return f"quota plein — la file part {_dire_heure(quand)}"
+            return (f"quota plein — la tâche en pause reprend {_dire_heure(quand)}, "
+                    "la file part après")
         # Un travail de fond retient la mise a jour, pas la file : elle continue sans elle.
         if self._maj_voulue and not self._fond_en_cours():
             return ("mise à jour à la fin de ce tour — la file part juste après" if occupe
@@ -2147,6 +2205,8 @@ async def entrypoint(ctx: JobContext):
     # ouvert.
     if reprise_initiale:
         republier_question_laissee(tableau, agent, reprise_initiale)
+        # Une page restee ouverte croit encore a la pause de l'agent d'avant.
+        tableau.publier("attente_quota", actif=False, quand=0.0, texte="")
         agent.file_reprendre(reprise_initiale)
     # Un agent neuf n'a aucune mise a jour en attente, et une page restee ouverte croit
     # encore a celle qui vient de le lancer.

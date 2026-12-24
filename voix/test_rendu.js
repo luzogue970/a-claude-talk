@@ -539,6 +539,26 @@ setTimeout(async () => {
     };
   }
 
+  // --- vingt taches mises a la suite pendant une pause de quota ------------------------
+  {
+    const dit = "Reprends le panneau des quotas et verifie qu il tient sur le telephone. ".repeat(3);
+    file = Array.from({ length: 20 }, () => ({ texte: dit, images: 0 }));
+    fileBlocage = "quota plein — la tâche en pause reprend à 18 h 42, la file part après";
+    majFile();
+    await poser();
+    const z = document.getElementById("file"), Z = z.getBoundingClientRect();
+    const b = z.querySelector(".bloque"), B = b.getBoundingClientRect();
+    const btns = [...z.querySelectorAll("button")].map(x => x.getBoundingClientRect());
+    const c = document.getElementById("envoyer").getBoundingClientRect();
+    releve.pileSuite = { h: Math.round(Z.height), vue: innerHeight, defile: z.scrollHeight > z.clientHeight,
+      dansLargeur: z.scrollWidth <= z.clientWidth + 1 && Z.right <= innerWidth,
+      motifVu: B.top >= Z.top && B.bottom <= Z.bottom, px: parseFloat(cs(b).fontSize),
+      bouton: Math.round(Math.min(...btns.map(x => x.height))),
+      envoyerVu: c.bottom <= innerHeight && c.height > 0 };
+    file = []; fileBlocage = ""; majFile();
+    await poser();
+  }
+
   // --- l en-tete repliee : ce qui survit au defilement ------------------------------
   // Sur telephone, la classe compact arrive des 160 px de defilement, c est-a-dire des
   // qu on entre dans une conversation. Tout ce qu elle emporte est, en pratique, absent.
@@ -920,7 +940,7 @@ fs.writeFileSync(fichier, html);
 
 function rendre(largeur, hauteur) {
   return execFileSync(chrome, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=6000",
+    "--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=9000",
     `--window-size=${largeur},${hauteur}`, "--dump-dom", "file://" + fichier,
   ], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 40 * 1024 * 1024 });
 }
@@ -1374,6 +1394,16 @@ if (r.liaison) {
          `${ou} : mon message et le travail qu'il lance tiennent ensemble à l'écran `
          + `(${x && x.hauteur} px de message, ${x && x.ecart} px avant le travail)`);
   }
+  // Une pause de quota dure des heures : la pile de taches ne doit pas chasser le reste.
+  for (const [ou, x] of [["au large", r.pileSuite], ["sur téléphone", rt.pileSuite]]) {
+    dire(!!x && x.h <= x.vue * 0.36 && x.defile && x.dansLargeur && x.envoyerVu,
+         `${ou} : vingt tâches à la suite défilent dans leur cadre, la barre reste là `
+         + `(${x && x.h} px sur ${x && x.vue})`);
+    dire(!!x && x.motifVu && x.px >= 13,
+         `${ou} : et l'heure de la reprise se lit sans défiler (${x && x.px} px)`);
+  }
+  dire(rt.pileSuite && rt.pileSuite.bouton >= 40,
+       `sur téléphone, ses boutons se pressent au pouce (${rt.pileSuite && rt.pileSuite.bouton} px)`);
   dire(r.ecoutees && rt.ecoutees, "les trois allures d'une réponse ont été mesurées");
   for (const [ou, x] of [["au large", r.ecoutees], ["sur téléphone", rt.ecoutees]]) {
     if (!x) continue;

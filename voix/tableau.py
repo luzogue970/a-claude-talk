@@ -2001,24 +2001,27 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
    question posee a l'ecran : « ce texte existe encore, et voila ou il en est ». */
 #file{align-self:stretch;display:flex;flex-direction:column;gap:6px;
   background:var(--carte);border:1px solid var(--bord);border-left:2px solid var(--voix);
-  border-radius:10px;padding:9px 13px;font-size:12.5px;color:var(--faible);max-width:1100px}
+  border-radius:10px;padding:9px 13px;font-size:12.5px;color:var(--faible);max-width:1100px;
+  /* Une pause de quota se remplit de taches : sans borne, la pile chassait la barre de
+     saisie et la conversation hors de l'ecran. */
+  max-height:34vh;overflow-y:auto;overscroll-behavior:contain}
 #file[hidden]{display:none}
-#file .f{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#file .f{flex:none;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
 #file .quoi{flex:none;color:var(--voix);white-space:nowrap}
 /* 13 px, pas les 12,5 du bandeau voisin : c'est la TACHE qu'on vient de poser, et on la
    relit pour decider si on la corrige ou si on la laisse partir. Le plancher du projet est
    13 px pour ce qui se lit, et ici il se lit vraiment. */
 #file .dit{color:#9aa4b0;flex:1;min-width:0;font-size:13px;line-height:1.45;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* 34 px de haut, pas 24 : ce sont des cibles tactiles, et on les presse pour corriger une
+/* 40 px de haut, pas 24 : ce sont des cibles tactiles, et on les presse pour corriger une
    phrase qu'on vient de dicter — c'est-a-dire en marchant. */
 #file button{background:transparent;color:var(--texte);border:1px solid var(--bord);
-  border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer;
-  min-height:34px}
+  border-radius:999px;padding:4px 11px;font:inherit;font-size:13px;cursor:pointer;
+  min-height:40px}
 #file button:hover{border-color:var(--toi);color:#8fd6de}
 /* Ce qui RETIENT la file, quand quelque chose la retient. En orange et sur sa propre
    ligne : c'est la seule chose a lire quand on se demande pourquoi rien ne part. */
-#file .bloque{color:var(--outil);flex:1 0 100%;line-height:1.4}
+#file .bloque{color:var(--outil);flex:none;font-size:13px;line-height:1.4}
 #en-attente,#en-vol{align-self:stretch;
   display:flex;gap:9px;align-items:flex-start;background:var(--carte);
   border:1px solid var(--bord);border-left:2px solid var(--voix);border-radius:10px;
@@ -5582,9 +5585,12 @@ function majFile() {
   // Le blocage se DIT. Sans lui, une file qui ne part pas — Claude attend une réponse, ou
   // le quota est plein — ressemble à une panne, et on renvoie le message à la main : c'est
   // exactement le pilotage qu'on voulait éviter.
-  if (fileBlocage) lignes.push(`<div class="bloque">⏸ ${ech(fileBlocage)}</div>`);
+  // En TÊTE : la liste défile dès qu'elle est longue, et tout en bas on ne le lirait pas.
+  if (fileBlocage) lignes.unshift(`<div class="bloque">⏸ ${ech(fileBlocage)}</div>`);
+  const ou = z.scrollTop;
   z.innerHTML = lignes.join("");
   z.hidden = false;
+  z.scrollTop = ou;
   for (const b of z.querySelectorAll("[data-ordre]")) {
     b.onclick = () => envoyerCmd({ cmd: "file", ordre: b.getAttribute("data-ordre"),
                                    i: Number(b.getAttribute("data-i")) });
@@ -5764,6 +5770,10 @@ const composer = document.getElementById("composer");
 
 // Combien d'images sont pretes a partir. Tenu a jour par majJointes(), plus bas.
 let imagesPretes = 0;
+// Une tâche coupée par le quota attend de repartir. Rien ne tourne, et pourtant ce qu'on
+// ajoute doit passer APRÈS elle : le bouton se comporte comme pendant un tour.
+let pauseQuota = false;
+const tourOccupe = () => debutTravail != null || pauseQuota;
 function majEnvoyer() {
   // Le bouton suit le CONTENU du champ, pas l'état de la liaison. Il en dépendait, et Entrée
   // non : deux chemins pour la même intention, avec deux comportements différents — le clavier
@@ -5778,7 +5788,7 @@ function majEnvoyer() {
   // précédente, le bilan parle des deux, et l'effort n'est pas réajusté. C'est utile pour
   // corriger le tir — « non, pas ce fichier » — et c'est rarement ce qu'on veut quand on
   // ajoute une tâche. Le geste sûr prend donc la place du pouce, l'autre se range à côté.
-  const occupe = debutTravail != null;
+  const occupe = tourOccupe();
   btnEnvoyer.textContent = occupe ? "à la suite" : "envoyer";
   btnEnvoyer.classList.toggle("suite", occupe);
   if (btnMaintenant) btnMaintenant.hidden = !occupe || vide;
@@ -5787,6 +5797,8 @@ function majEnvoyer() {
   btnEnvoyer.classList.toggle("attente", horsLigne && !btnEnvoyer.disabled);
   btnEnvoyer.title = horsLigne
     ? "hors ligne — le message sera envoyé à la reconnexion"
+    : pauseQuota
+      ? "garder pour après la tâche en pause : elle reprend au retour du quota, puis ceci (Entrée)"
     : occupe
       ? "garder pour la fin du tour, puis partir seul dans un tour neuf (Entrée)"
       : "envoyer (Entrée)";
@@ -6251,7 +6263,7 @@ champFichier.onchange = () => {
 // plus bas — il suit l'état du tour, comme le bouton l'annonce.
 composer.onsubmit = (ev, suite) => {
   ev.preventDefault();
-  const aLaSuite = suite === undefined ? debutTravail != null : !!suite;
+  const aLaSuite = suite === undefined ? tourOccupe() : !!suite;
   const prets = jointes.filter(j => j.chemin).length;
   const texte = champ.value.trim();
   // Une photo seule est un message : sans phrase, c'est « regarde ca », et l'agent met les
@@ -6687,6 +6699,10 @@ function recevoir(e, etat = false) {
       fileBlocage = e.blocage || "";
       majFile();
       return;
+    }
+    if (e.genre === "attente_quota") {
+      pauseQuota = !!e.actif;
+      majEnvoyer();
     }
     if (e.genre === "maj") {
       majVoulue = !!e.voulue;

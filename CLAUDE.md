@@ -333,6 +333,10 @@ suite : la file ne vivait qu'en mémoire, et rien ne l'a dit.
   n'en sort qu'une fois son tour **reçu** par `claude`, pas quand on l'envoie.
 - **Après six heures de fermeture, elle ne part plus seule** (`FILE_FRAICHE_S`) : le message
   s'affiche « gardé », avec un bouton. Une consigne d'avant-hier exécutée au réveil surprend.
+- **Pendant une pause de quota, la tâche coupée passe d'abord.** `occupe` y est faux : c'est
+  `worker.en_pause` qui retient la file, et `_programmer` qui le pose. La pause s'écrit avec la
+  file ; une conversation rouverte reprend la tâche coupée avant ce qui la suit. Un message
+  envoyé « maintenant » relance la tâche coupée avec ce mot en plus, il ne la remplace pas.
 - **« Mettre à jour » attend la fin du tour** et retient la file entre-temps : sans cela le
   message suivant ouvrirait un tour neuf, et la mise à jour n'arriverait jamais.
 - **Le fichier de port n'appartient qu'à l'agent dont c'est le port** : ce qu'une conversation
