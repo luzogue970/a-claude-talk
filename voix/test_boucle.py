@@ -190,12 +190,21 @@ async def main():
     # La retenue est collante : tant qu'un texte attend dans la barre, rien ne part par-dessus.
     # Ici c'est le test qui joue le role de « la barre est partie ».
     agent._retenu_en_attente = False
-    essai = os.path.join(config.WORKDIR, "_essai_auto.md")
+    # Deux endroits possibles, et les deux sont justes. La section 2 lui fait relire
+    # `voix/config.py` : il lui arrive de s'y placer, et « cree un fichier » y ecrit alors.
+    # Mesure du 27 decembre 2026 : quatre rouges de suite, le premier parce que le fichier
+    # etait dans voix/, les autres parce que personne ne l'y avait efface.
+    lieux = [os.path.join(d, "_essai_auto.md")
+             for d in {config.WORKDIR, os.path.dirname(os.path.abspath(__file__))}]
+
+    def ecrit():
+        return [f for f in lieux if os.path.isfile(f)]
+
     # Nettoyer AVANT, pas seulement apres : un fichier laisse par une execution precedente
     # ferait que Claude le lit, constate qu'il dit deja « bonjour », et a raison de ne rien
     # ecrire. Un test qui depend de ce qu'a laisse le precedent ne mesure pas ce qu'il croit.
-    if os.path.isfile(essai):
-        os.remove(essai)
+    for f in ecrit():
+        os.remove(f)
     await tour("Cree un fichier _essai_auto.md contenant juste le mot bonjour.", True)
     # Attendre que le WORKER ait fini, pas un delai fixe. `tour()` rend la main des que la
     # voix a dit « c'est parti » — le travail continue derriere. Dix secondes suffisaient la
@@ -203,18 +212,18 @@ async def main():
     # un test qui depend de la vitesse du moment ne mesure pas ce qu'il pretend mesurer, et
     # un rouge intermittent finit par etre ignore, ce qui coute plus cher que pas de test.
     for _ in range(240):                        # deux minutes de patience, verifiees chaque 0,5 s
-        if os.path.isfile(essai) and not worker.occupe:
+        if ecrit() and not worker.occupe:
             break
         await asyncio.sleep(0.5)
-    dire(os.path.isfile(essai),
+    dire(bool(ecrit()),
          "un tour de travail va jusqu'a ecrire le fichier demande")
     dire(not demandes,
          f"aucune permission demandee en mode {config.PERMISSION} ({len(demandes)} vue(s))")
     outils = [n for n, _ in worker.journal.outils]
     dire(any(n in ("Write", "Edit", "Bash") for n in outils),
          f"et l'outil d'ecriture apparait dans le journal : {outils}")
-    if os.path.isfile(essai):
-        os.remove(essai)
+    for f in ecrit():
+        os.remove(f)
 
     print("=== 5. les ordres locaux, sur des formulations libres ===")
     for phrase in ("utilise un modele plus rapide pour cette tache", "change de modele",
