@@ -31,7 +31,13 @@ function elem(nom) {
     nom, className: "", _texte: "", innerHTML: "", title: "", value: "",
     disabled: false, hidden: false, placeholder: "", style: {}, children: [],
     dataset: {}, _q: {},
-    appendChild(c) { this.children.push(c); return c; },
+    // Poser un noeud deja dans la page le DEPLACE : sans ça, un bloc qui redescend sous une
+    // reflexion se comptait deux fois, et le test voyait une page que personne ne voit.
+    appendChild(c) {
+      const i = this.children.indexOf(c);
+      if (i >= 0) this.children.splice(i, 1);
+      this.children.push(c); return c;
+    },
     insertBefore(c, r) {
       const i = this.children.indexOf(r);
       this.children.splice(i < 0 ? this.children.length : i, 0, c); return c;

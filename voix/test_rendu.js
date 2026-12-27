@@ -539,6 +539,84 @@ setTimeout(async () => {
     };
   }
 
+  // --- ce que Claude FAIT, range sous la phrase qui annonce la tache ------------------
+  {
+    const phrase = "Verifier que le bandeau des quotas tient sur le telephone quand la "
+      + "conversation est en pause et que trois messages attendent leur tour, TERMINE";
+    const act = (i, d) => Object.assign({ genre: "outil", nom: "Bash", cible: "tronque", id: "ta" + i,
+      dit: phrase, sorte: "lecture", fichiers: [], langues: [], args: { command: "x".repeat(900) } }, d);
+    [{ genre: "toi", texte: "le bandeau deborde", tape: true },
+     { genre: "travail", actif: true },
+     { genre: "texte", texte: "Je regarde pourquoi le bandeau deborde sur le telephone.", rid: "rt1", suite: true },
+     act(1), act(2, { sorte: "recherche" }),
+     act(3, { sorte: "modification", langues: ["Python", "JavaScript"],
+              fichiers: ["un_nom_de_fichier_vraiment_long_pour_un_telephone.py", "tableau.py",
+                         "test_front_cas.js", "worker.py", "journal.py"] }),
+     act(4, { sorte: "test" }),
+     { genre: "resultat", id: "ta4", texte: "y".repeat(900), echec: true },
+     { genre: "resultat", id: "ta1", texte: "ok" },
+     act(5, { nom: "Agent", sorte: "délégation" }),
+     act(51, { parent: "ta5" }), act(52, { parent: "ta5", sorte: "recherche" }),
+     act(6, { fond: true }),
+    ].forEach((e, i) => recevoir(Object.assign({ n: 971 + i, h: "14:36:00", t: 100 + i }, e)));
+    await poser();
+    const blocs = [...document.querySelectorAll(".ev.g-outil.bloc")];
+    const bloc = blocs.filter(x => !x.className.includes("delegue")).pop();
+    const agent = blocs.filter(x => x.className.includes("delegue")).pop();
+    const tete = bloc.querySelector(".bloc-tete");
+    const lignes = [...bloc.querySelector(".bloc-lignes").children];
+    const vues = () => lignes.filter(l => l.offsetHeight > 0).length;
+    const boite = (el) => { const x = el.getBoundingClientRect();
+      return { l: Math.round(x.left), d: Math.round(x.right), h: Math.round(x.height),
+               haut: Math.round(x.top), px: parseFloat(cs(el).fontSize) }; };
+    // Une phrase est entiere si rien ne la coupe : ni ellipse, ni boite plus petite qu elle.
+    const entiere = (el) => el.textContent.endsWith("TERMINE") && cs(el).textOverflow !== "ellipsis"
+      && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+      && cs(el).whiteSpace !== "nowrap";
+    const etape = [...document.querySelectorAll(".ev.g-texte.etape")].pop();
+    const t = {
+      vue: innerWidth, repliees: vues(), total: lignes.length,
+      titre: etape ? { dit: etape.querySelector(".corps").textContent.trim(),
+                       ...boite(etape.querySelector(".corps")) } : null,
+      sousTitre: etape ? Math.round(bloc.getBoundingClientRect().top
+                                    - etape.getBoundingClientRect().bottom) : -1,
+      tete: { dit: tete.innerText, ...boite(tete), encre: cs(tete).color },
+    };
+    tete.click();
+    await poser();
+    t.depliees = vues();
+    t.phrases = lignes.map(l => { const p = l.querySelector(".bloc-phrase");
+      return { entiere: entiere(p), encre: cs(p).color, ...boite(p) }; });
+    t.boutons = lignes.map(l => boite(l.querySelector("button")));
+    t.agent = { dedans: bloc.contains(agent), ...boite(agent) };
+    lignes[3].querySelector("button").click();
+    await poser();
+    t.detail = [...lignes[3].querySelectorAll(".bloc-detail pre")].map(boite);
+    t.fond = cs(document.body).backgroundColor;
+    t.page = document.documentElement.scrollWidth;
+    // On remonte lire autre chose : la tache suit, contre la barre de saisie.
+    const z = document.getElementById("cogite-tache");
+    window.scrollTo(0, 0); window.dispatchEvent(new Event("scroll"));
+    const cogitCache = zoneCogite.hidden;
+    zoneCogite.hidden = false;
+    majMesureCogitation();
+    await poser();
+    t.bandeau = { cache: z.hidden, dit: z.innerText, entiere: z.scrollWidth <= z.clientWidth + 1,
+                  hautVue: innerHeight, ...boite(z) };
+    window.scrollTo(0, document.body.scrollHeight); window.dispatchEvent(new Event("scroll"));
+    await poser();
+    t.bandeauEnBas = z.hidden;
+    // Une page qu'on regarde sans rien ecrire : la reserve posee par la saisie n'y est pas.
+    const reserve = flux.style.paddingBottom;
+    flux.style.paddingBottom = "";
+    window.scrollTo(0, document.body.scrollHeight);
+    await poser();
+    t.sousPastille = Math.round(zoneCogite.getBoundingClientRect().top - boite(bloc).haut - boite(bloc).h);
+    flux.style.paddingBottom = reserve;
+    zoneCogite.hidden = cogitCache;
+    releve.taches = t;
+  }
+
   // --- vingt taches mises a la suite pendant une pause de quota ------------------------
   {
     const dit = "Reprends le panneau des quotas et verifie qu il tient sur le telephone. ".repeat(3);
@@ -916,6 +994,7 @@ setTimeout(async () => {
   pre.id = "releve";
   pre.textContent = JSON.stringify(releve);
   document.body.appendChild(pre);
+  if (parent !== window) parent.postMessage(pre.textContent, "*");
 }, 500);
 </script>`;
 
@@ -938,10 +1017,27 @@ const dossier = fs.mkdtempSync(path.join(os.tmpdir(), "rendu-"));
 const fichier = path.join(dossier, "page.html");
 fs.writeFileSync(fichier, html);
 
+// Chrome refuse une fenêtre de moins de 500 px : jusqu'au 27 décembre 2026, « 390 px » en
+// mesurait 500, et un débordement propre au téléphone passait. Un cadre, lui, a la largeur
+// qu'on lui donne, et les règles `@media` de la page suivent la sienne.
+const cadre = path.join(dossier, "cadre.html");
+fs.writeFileSync(cadre, `<!doctype html><body style="margin:0"><script>
+addEventListener("message", (e) => {
+  const pre = document.createElement("pre");
+  pre.id = "releve"; pre.textContent = e.data; document.body.appendChild(pre);
+});
+const f = document.createElement("iframe");
+const [l, h] = location.hash.slice(1).split(",");
+f.style.cssText = "border:0;width:" + l + "px;height:" + h + "px";
+f.src = "page.html"; document.body.appendChild(f);
+</script></body>`);
+
 function rendre(largeur, hauteur) {
+  const etroit = largeur < 500;
   return execFileSync(chrome, [
-    "--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=9000",
-    `--window-size=${largeur},${hauteur}`, "--dump-dom", "file://" + fichier,
+    "--headless", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=12000",
+    `--window-size=${etroit ? 500 : largeur},${hauteur + (etroit ? 100 : 0)}`, "--dump-dom",
+    "file://" + (etroit ? `${cadre}#${largeur},${hauteur}` : fichier),
   ], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 40 * 1024 * 1024 });
 }
 
@@ -1057,7 +1153,7 @@ dire(dits.length >= 2 && new Set(dits.map(l => l.corpsCouleur)).size === 1,
 // 5. La machinerie, elle, reste une ligne de journal : nom, pastille et texte cote a cote.
 const lOutil = r.lignes.find(l => l.genre === "outil" && l.visible);
 dire(!!lOutil && lOutil.hauteur < 46,
-     `un appel d'outil tient sur une ligne (${lOutil ? lOutil.hauteur : "?"} px)`);
+     `une action courte tient sur une ligne (${lOutil ? lOutil.hauteur : "?"} px)`);
 
 // 6. Le bloc de code : un cadre qui tient dans la colonne, et un bouton qui repond.
 const bc = r.code;
@@ -1100,7 +1196,9 @@ dire(r.entete <= 128, `l'en-tête tient en trois rangs (${r.entete} px)`);
 // Et sur l'ecran de reference, celui ou la hauteur de l'en-tete se paie en flux perdu :
 // 244 px tant que la version vivait dans la zone du direct, 237 depuis qu'elle est montee
 // au bord droit du rang du titre. Elle n'a donc rien coute — elle a rendu sept pixels.
-dire(rt.entete <= 240, `sur téléphone l'en-tête ne grossit pas (${rt.entete} px)`);
+// Le 27 decembre 2026, la mesure est passee de 500 px (le minimum de Chrome) a 390 vrais : le
+// meme en-tete y fait 263 px, avant comme apres ce jour-la. Le seuil suit la mesure, pas la page.
+dire(rt.entete <= 264, `sur téléphone l'en-tête ne grossit pas (${rt.entete} px)`);
 
 const bo = r.boites;
 if (bo.modele && bo.effort) {
@@ -1394,6 +1492,42 @@ if (r.liaison) {
          `${ou} : mon message et le travail qu'il lance tiennent ensemble à l'écran `
          + `(${x && x.hauteur} px de message, ${x && x.ecart} px avant le travail)`);
   }
+  // « Je vois meme pas la tache en entier. » Avant le 27 decembre 2026, 78 % des actions etaient
+  // coupees par « … » a 390 px, et l'ecran disait « Bash » 232 fois sur 242.
+  for (const [ou, x] of [["au large", r.taches], ["sur téléphone", rt.taches]]) {
+    dire(!!x, `${ou} : le travail en cours a été mesuré`);
+    if (!x) continue;
+    dire(x.phrases.every(p => p.entiere),
+         `${ou} : chaque action se lit jusqu'à son dernier mot, sans « … »`);
+    dire(x.phrases.every(p => p.px >= 13 && contraste(p.encre, x.fond) >= 4.5),
+         `${ou} : assez grosse et assez contrastée pour être lue `
+         + `(${x.phrases[0].px} px, ${contraste(x.phrases[0].encre, x.fond).toFixed(1)})`);
+    dire(!!x.titre && /^Je regarde pourquoi/.test(x.titre.dit) && x.titre.px >= 14
+         && x.sousTitre >= 0 && x.sousTitre < 24,
+         `${ou} : la tâche est écrite juste au-dessus de ses actions `
+         + `(${x.titre && x.titre.px} px, ${x.sousTitre} px d'écart)`);
+    dire(/6 actions/.test(x.tete.dit) && /1 échec/.test(x.tete.dit) && /Python, JavaScript/.test(x.tete.dit)
+         && x.tete.px >= 13 && contraste(x.tete.encre, x.fond) >= 4.5,
+         `${ou} : combien d'actions, combien ratées, dans quel langage : « ${x.tete.dit.replace(/\s+/g, " ")} »`);
+    dire(x.repliees < x.total && x.depliees === x.total,
+         `${ou} : replié il en montre ${x.repliees}, un appui montre les ${x.total}`);
+    dire(x.agent.dedans && x.agent.d <= x.vue && x.page <= x.vue,
+         `${ou} : le travail d'un agent reste sous l'action qui l'a lancé, dans la largeur `
+         + `(${x.agent.d} px sur ${x.vue})`);
+    dire(x.detail.length === 2 && x.detail.every(p => p.d <= x.vue && p.px >= 13),
+         `${ou} : une commande de 900 caractères et sa sortie passent à la ligne au lieu de déborder`);
+    dire(!x.bandeau.cache && x.bandeau.h > 30 && x.bandeau.px >= 13 && x.bandeau.entiere
+         && /Je regarde pourquoi/.test(x.bandeau.dit) && /TERMINE/.test(x.bandeau.dit)
+         && x.bandeau.haut + x.bandeau.h <= x.bandeau.hautVue,
+         `${ou} : en remontant la conversation, on garde la tâche en cours sous les yeux `
+         + `(${x.bandeau.h} px)`);
+    dire(x.sousPastille >= 0,
+         `${ou} : la dernière action ne passe pas sous la pastille du bas (${x.sousPastille} px d'air)`);
+    dire(x.bandeauEnBas, `${ou} : revenu en bas, elle ne se lit pas deux fois`);
+  }
+  dire(rt.taches && rt.taches.boutons.every(b => b.h >= 40) && rt.taches.tete.h >= 40,
+       `sur téléphone, chaque action et le bilan s'ouvrent au pouce `
+       + `(${rt.taches && Math.min(...rt.taches.boutons.map(b => b.h))} px au moins)`);
   // Une pause de quota dure des heures : la pile de taches ne doit pas chasser le reste.
   for (const [ou, x] of [["au large", r.pileSuite], ["sur téléphone", rt.pileSuite]]) {
     dire(!!x && x.h <= x.vue * 0.36 && x.defile && x.dansLargeur && x.envoyerVu,

@@ -152,7 +152,7 @@ const ligneOutil = flux.children[flux.children.length - 1];
 dire(ligneOutil.style.display === '', 'une ligne « outil » est visible au depart');
 const panneauTravail = famTravail.children[1];
 const caseOutil = panneauTravail.children.find(
-  c => c.children.some(x => x.textContent === 'outil')).children[0];
+  c => c.children.some(x => x.textContent === 'actions')).children[0];
 caseOutil.checked = false; caseOutil.onchange();
 dire(ligneOutil.style.display === 'none', 'decochee, la ligne disparait');
 dire(resumeTravail.children[1].textContent === (nTravail - masquesTravail - 1) + '/' + nTravail,
@@ -2129,8 +2129,8 @@ dire(/parole/.test(mesure.textContent), 'elle dit ce qui tourne vraiment : ' + m
 resoudre('voix', 'ok');
 marquer('outil:z1', document.createElement('span'));
 majMesureCogitation();
-dire(/1 outil/.test(mesure.textContent) && !/envoyé/.test(mesure.textContent),
-     'un outil qui traine se nomme aussi, au lieu de se dire « envoyé » : ' + mesure.textContent);
+dire(/1 action/.test(mesure.textContent) && !/envoyé/.test(mesure.textContent),
+     'une action qui traine se nomme aussi, au lieu de se dire « envoyé » : ' + mesure.textContent);
 toutClore('fin du cas');
 
 // 7. L audio du telephone, lui, part VRAIMENT — en HTTP vers le PC, et ça peut durer
@@ -3793,6 +3793,186 @@ const ligneDeleguee = flux.children[flux.children.length - 1];
 dire(!/delegue/.test(ligneSeule.className) && /delegue/.test(ligneDeleguee.className),
      'une action déléguée se distingue dans le flux : ' + ligneDeleguee.className);
 agentsEnCours = []; agentsDeplies.clear(); fondOuvert = false; majActivite();
+
+// ---- ce que Claude fait, rangé par tâche ----------------------------------------------------
+// « Il y a marqué outils, il y a des trucs illisibles et trois petits points, donc je vois
+// même pas la tâche en entier » (27 décembre 2026). Mesuré sur 30 conversations : 232 actions
+// sur 242 s'appelaient « Bash », et 78 % des lignes étaient coupées sur un téléphone.
+async function testerRecit() {
+  const propre = () => {
+    toutClore('fin du cas'); flux.children.length = 0; dernier = null; ligneEcrit = null;
+    enSuspens = null; lesActions.clear(); blocsDelegues.clear(); blocOuvert = null;
+    titreTache = ''; actionsTour = 0; agentsEnCours = []; tachesFond = []; suivre = true;
+  };
+  let t = 1000;
+  const agir = (id, dit, sorte, plus) => emettre(Object.assign(
+    { genre: 'outil', nom: 'Bash', cible: 'cd voix', id, dit, sorte, t: t += 1 }, plus || {}));
+  const rendre = (id, plus) => emettre(Object.assign(
+    { genre: 'resultat', id, texte: 'sortie de ' + id, t: t += 4 }, plus || {}));
+  const blocs = () => flux.children.filter(l => / bloc\b/.test(l.className));
+  const lire = el => el.textContent.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+    .replace(/ ([,)])/g, '$1').trim();
+  const tete = b => lire(b.querySelectorAll('.bloc-tete')[0]);
+  const lignes = b => b.querySelectorAll('.bloc-action');
+  const vues = b => lignes(b).filter(l => !l.hidden).map(l => lire(l.querySelectorAll('.bloc-phrase')[0]));
+
+  const resu = actifs.has('resultat');
+  actifs.delete('resultat');
+  titre('ce que Claude fait : une tâche, ses actions, leur nombre');
+  propre();
+  emettre({ genre: 'travail', actif: true });
+  emettre({ genre: 'toi', texte: 'corrige la file' });
+  emettre({ genre: 'texte', texte: 'Je regarde **comment** la file est rendue.' });
+  const LONGUE = 'Relit le chemin complet d’un message mis à la suite, de l’envoi jusqu’à son '
+    + 'départ, pour voir à quel endroit il se perd quand la liaison est coupée';
+  agir('r1', LONGUE, 'lecture', { fichiers: ['tableau.py'], langues: ['Python', 'HTML'],
+                                  args: { command: 'sed -n 1,40p tableau.py', description: LONGUE } });
+  const b1 = blocs()[0];
+  dire(blocs().length === 1 && vues(b1)[0] === LONGUE,
+       'la phrase est entière, sans trois petits points : ' + vues(b1)[0].slice(-40));
+  dire(!/Bash|outil/.test(lire(b1).replace('actions', '')),
+       'et ni « Bash » ni « outil » ne s’affichent : ' + lire(b1).slice(0, 60));
+  dire(b1.querySelectorAll('.bloc-tete')[0].hidden, 'une action seule n’a pas besoin d’un bilan');
+  dire(titreTache === 'Je regarde comment la file est rendue',
+       'la tâche en cours porte ce que Claude vient d’annoncer : ' + titreTache);
+  rendre('r1');
+  agir('r2', 'Cherche où la file est rejouée', 'recherche'); rendre('r2');
+  agir('r3', 'Compare avec la version précédente', 'commande'); rendre('r3', { echec: true });
+  emettre({ genre: 'pensee', texte: 'hmm', suite: true });
+  agir('r4', 'Lit worker.py', 'lecture', { fichiers: ['worker.py'], langues: ['Python'] });
+  dire(blocs().length === 1, 'une réflexion au milieu ne coupe pas la tâche en deux');
+  dire(flux.children[flux.children.length - 1] === b1,
+       'et ce qui se fait maintenant reste en bas de l’écran');
+  dire(/^4 actions · 2 lectures, 1 recherche, 1 commande · 1 échec/.test(tete(b1)),
+       'le nombre d’actions de la tâche, et leur nature : ' + tete(b1));
+  dire(/Fichiers consultés : tableau\.py, worker\.py \(Python, HTML\)/.test(tete(b1)),
+       'sur quels fichiers, et dans quel langage');
+  dire(vues(b1).length === 3 && vues(b1)[2] === 'Lit worker.py',
+       'pendant le travail, on voit les trois dernières : ' + vues(b1).length);
+  emettre({ genre: 'jetons', contexte: 84000, sortie: 3200, echanges: 6, recu: true });
+  dire(/4 actions/.test(mesure.textContent) && zoneMot.hidden,
+       'le bandeau compte les actions du tour, et le mot décoratif se tait : ' + mesure.textContent);
+
+  // La tâche suivante.
+  rendre('r4');
+  emettre({ genre: 'texte', texte: 'La cause est trouvée. Je corrige et j’ajoute un test.' });
+  dire(vues(b1).length === 0 && !b1.querySelectorAll('.bloc-tete')[0].hidden,
+       'la tâche finie se résume à son bilan');
+  agir('r5', 'Modifie tableau.py', 'modification', { fichiers: ['tableau.py'], langues: ['Python'] });
+  agir('r6', 'Lit worker.py', 'lecture', { fichiers: ['worker.py'], langues: ['Python'] });
+  const b2 = blocs()[1];
+  dire(blocs().length === 2 && /^2 actions/.test(tete(b2)),
+       'la tâche suivante repart de zéro : ' + tete(b2));
+  dire(/Fichier modifié : tableau\.py \(Python\)$/.test(tete(b2)),
+       'un fichier touché passe avant ceux qu’on a seulement lus');
+  dire(titreTache === 'La cause est trouvée', 'et la tâche en cours a changé de nom : ' + titreTache);
+
+  // Remonté dans le fil, on doit encore savoir sur quoi il travaille.
+  const enTache = document.getElementById('cogite-tache');
+  majTache();
+  dire(enTache.hidden, 'en bas du fil, le bandeau ne redit pas ce qui est juste au-dessus');
+  suivre = false; majTache();
+  dire(!enTache.hidden && /La cause est trouvée/.test(enTache.innerHTML)
+       && /2ᵉ action : Lit worker\.py/.test(enTache.innerHTML),
+       'remonté dans le fil, il dit la tâche et l’action : ' + lire(enTache));
+  suivre = true; majTache();
+
+  titre('ce que Claude fait : revenir voir après coup');
+  const teteB1 = b1.querySelectorAll('.bloc-tete')[0];
+  teteB1.onclick();
+  dire(vues(b1).length === 4, 'un toucher sur le bilan rouvre toutes les actions de la tâche');
+  const l1 = lignes(b1)[0], bouton = l1.children[0];
+  const detail = l1.querySelectorAll('.bloc-detail')[0];
+  dire(detail.hidden, 'le détail technique reste rangé tant qu’on ne le demande pas');
+  bouton.onclick();
+  dire(!detail.hidden && /sed -n 1,40p tableau\.py/.test(detail.innerHTML)
+       && /sortie de r1/.test(detail.innerHTML) && /4 s/.test(detail.innerHTML),
+       'toucher une action montre ce qui a été lancé, le résultat et la durée');
+  bouton.onclick(); teteB1.onclick();
+  dire(vues(b1).length === 0, 'et tout se referme');
+  dire(!flux.children.some(l => /g-resultat/.test(l.className)),
+       'aucun résultat ne traîne sur une ligne à lui');
+  actifs.add('resultat'); appliquerFiltres(); teteB1.onclick();
+  dire(!detail.hidden && /sortie de r1/.test(detail.innerHTML) && !/sed -n/.test(detail.innerHTML),
+       'la case « résultat » montre chaque sortie sous son action');
+  actifs.delete('resultat'); appliquerFiltres(); teteB1.onclick();
+  dire(detail.hidden, 'et la décocher les range');
+
+  // Le détail qu'on lit ne se referme pas parce que Claude avance.
+  lignes(b2)[0].children[0].onclick();
+  agir('r7', 'Lance les tests', 'test'); agir('r8', 'Relit le résultat', 'lecture');
+  rendre('r5'); rendre('r6'); rendre('r7'); rendre('r8');
+  emettre({ genre: 'texte', texte: 'Corrigé, 12 vertes.' });
+  emettre({ genre: 'tour', actions: 8 }); emettre({ genre: 'travail', actif: false });
+  dire(!lignes(b2)[0].querySelectorAll('.bloc-detail')[0].hidden && !lignes(b2)[0].hidden,
+       'la tâche finit pendant qu’on lit un détail : il reste ouvert');
+  dire(blocs().length === 2 && restants() === '[]', 'le tour fini, plus rien ne tourne');
+  const conclusion = flux.children.filter(l => /g-texte/.test(l.className)).pop();
+  dire(!conclusion.classList.contains('etape'), 'et la conclusion reste une réponse, pas une étape');
+
+  titre('ce que Claude fait : les agents, sous l’action qui les a lancés');
+  propre();
+  emettre({ genre: 'travail', actif: true });
+  agir('a1', 'Confie à un agent : relire les tests', 'délégation', { fond: true });
+  emettre({ genre: 'agents', liste: [{ id: 'a1', nom: 'relire les tests', actions: [] }] });
+  rendre('a1');
+  agir('s1', 'Lit test_file.py', 'lecture', { parent: 'a1' });
+  for (let i = 2; i < 7; i++) { agir('a' + i, 'Action ' + i, 'commande'); rendre('a' + i); }
+  const b3 = blocs()[0], agent = lignes(b3)[0].querySelectorAll('.bloc')[0];
+  dire(blocs().length === 1 && /^6 actions/.test(tete(b3)),
+       'un agent en fond ne coupe pas la tâche, et ses actions ne gonflent pas son compte : ' + tete(b3));
+  dire(/delegue/.test(agent.className) && /Ce que fait l'agent\s*1 action/.test(tete(agent)),
+       'son travail se lit sous l’action qui l’a lancé : ' + tete(agent));
+  dire(!lignes(b3)[0].hidden, 'tant qu’il travaille, il reste visible');
+  actifs.delete('outil'); appliquerFiltres(); agir('s2', 'Lit autre.py', 'lecture', { parent: 'a1' });
+  actifs.add('outil'); appliquerFiltres();
+  dire(agent.style.display === '', 'et la case « actions » ne le perd pas en route');
+  rendre('s1'); rendre('s2');
+  emettre({ genre: 'agents', liste: [] });
+  dire(lignes(b3)[0].hidden, 'il a fini : il se range avec le reste');
+
+  titre('ce que Claude fait : une conversation rouverte dit la même chose');
+  propre();
+  const passe = [
+    { genre: 'toi', texte: 'une vieille demande' },
+    { genre: 'texte', texte: 'Je cherche la cause.' },
+    ...[1, 2, 3, 4].map(i => ({ genre: 'outil', nom: 'Read', cible: 'f' + i, id: 'p' + i,
+      dit: 'Lit f' + i + '.py', sorte: 'lecture', fichiers: ['f' + i + '.py'], langues: ['Python'] })),
+    ...[1, 2, 3, 4].map(i => ({ genre: 'resultat', id: 'p' + i, texte: 'ok' })),
+    { genre: 'texte', texte: 'Voilà la cause.' },
+  ].map(ev => Object.assign({ passe: true, h: '10:00:00' }, ev));
+  passe.forEach(ajouter);
+  dire(blocs().length === 1 && /^4 actions · 4 lectures/.test(tete(blocs()[0]))
+       && vues(blocs()[0]).length === 0, 'le bilan de la tâche, replié : ' + tete(blocs()[0]));
+  dire(actionsTour === 0 && restants() === '[]', 'sans rien allumer ni compter dans le tour en cours');
+
+  titre('ce que Claude fait : ce qui n’est pas prévu ne casse rien');
+  propre();
+  emettre({ genre: 'outil', nom: 'Read', cible: 'config.py', id: 'v1' });
+  dire(vues(blocs()[0])[0] === 'Read config.py',
+       'un agent lancé avant cette version garde des lignes lisibles : ' + vues(blocs()[0])[0]);
+  emettre({ genre: 'outil', id: 'v2' });
+  dire(vues(blocs()[0])[1] === 'Action', 'une action sans nom ne s’affiche pas vide');
+  emettre({ genre: 'resultat', id: 'inconnue', texte: 'orphelin' });
+  dire(flux.children.some(l => /g-resultat/.test(l.className)),
+       'un résultat sans son action n’est pas perdu');
+  agir('v3', 'Écrit <img src=x onerror=alert(1)>', 'commande',
+       { args: { command: '<script>alert(1)</script>' }, fichiers: ['<b>.py'], sorte: 'modification' });
+  const bv = blocs()[blocs().length - 1];
+  lignes(bv).pop().children[0].onclick();
+  dire(!/<script>|<b>\.py/.test(bv.querySelectorAll('.bloc-tete')[0].innerHTML
+       + lignes(bv).pop().querySelectorAll('.bloc-detail')[0].innerHTML),
+       'une commande qui contient des balises s’affiche, elle ne s’exécute pas');
+  rendre('v3', { texte: 'x'.repeat(50000) });
+  dire(lignes(bv).pop().querySelectorAll('.bloc-detail')[0].innerHTML.length < 9000
+       && /caractères de plus/.test(lignes(bv).pop().querySelectorAll('.bloc-detail')[0].innerHTML),
+       'une sortie énorme est bornée, et on le dit');
+  dire(premierePhrase('') === '' && premierePhrase('```\n') === '' && premierePhrase(null) === '',
+       'un texte vide ne donne pas de titre');
+  dire(dureeEnClair(75) === '1 min 15 s' && dureeEnClair(3700) === '1 h 1 min', 'les durées se lisent');
+  propre();
+  if (resu) actifs.add('resultat');
+}
 
 setTimeout(() => {
   titre('sonde sans reponse, et message renvoye');
@@ -5641,6 +5821,7 @@ function testerGestesBarre() {
       .then(testerGestesBarre)
       .then(testerEcoutees)
       .then(testerVersionEnService)
+      .then(testerRecit)
       .catch(e => { console.error('  ECHEC asynchrone : ' + (e && e.stack || e)); ok = false; })
       .then(() => {
         console.log('\n' + faits + ' verifications — ' + (ok ? 'TOUT VERT' : 'DES ECHECS'));

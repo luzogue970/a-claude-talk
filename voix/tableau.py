@@ -33,6 +33,7 @@ from aiohttp import WSMsgType, web
 import deploiement
 import ecoutees
 import propositions
+import recit
 
 # La voix d'Azure se lit dans la configuration, comme partout ailleurs. Aucun cycle : config
 # ne connait pas ce module, et c'est lui qui tient la cle, la region et le nom de la voix —
@@ -1041,7 +1042,7 @@ class Tableau:
                 if evenement.get("genre") != "outil":
                     continue
                 activite = {
-                    "quoi": str(evenement.get("cible") or "")[:120],
+                    "quoi": recit.court(evenement.get("dit") or evenement.get("cible"), 120),
                     "outil": str(evenement.get("nom") or ""),
                     "quand": horloge(evenement.get("t") or 0.0),
                 }
@@ -1821,6 +1822,12 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
   border:1px solid var(--bord);border-radius:999px;padding:5px 13px 5px 10px;
   font-size:12.5px;color:var(--pensee)}
 #cogitation[hidden]{display:none}
+/* La tache en cours, sous la mesure, et seulement quand on a remonte le fil. Une phrase se lit
+   en entier : elle passe a la ligne, elle ne se coupe pas. */
+#cogitation:has(#cogite-tache:not([hidden])){flex-wrap:wrap;border-radius:14px}
+#cogite-tache{flex:1 0 100%;min-width:0;font-size:13px;line-height:1.4;color:#aeb8c4}
+#cogite-tache[hidden]{display:none}
+#cogite-tache b{display:block;font-weight:600;color:var(--texte)}
 
 /* La note de la barre : pourquoi ce texte est là et ce qu'on en attend. Placée contre la
    barre, du côté opposé à l'indicateur d'activité pour qu'ils puissent coexister. Elle
@@ -2154,7 +2161,10 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 /* La place reservee a la barre de saisie est portee par le BODY, pas par le flux : le
    panneau des taches de fond vient APRES le flux, et une reserve posee sur le flux le
    laissait sous la barre — c'est-a-dire invisible a l'endroit precis ou l'on arrive. */
-main{padding:14px 16px 0;max-width:1100px;margin:0 auto}
+/* Le bas garde la place de la pastille « ce qu'il fait », des le chargement. `reserverPlace` ne
+   passe qu'une fois la barre touchee : sur une page qu'on regarde sans rien ecrire, elle
+   recouvrait 23 px de la derniere action, et le fil ne defilait pas plus bas. */
+main{padding:14px 16px 44px;max-width:1100px;margin:0 auto}
 
 /* Écrire au lieu de parler. Utile quand le micro est coupé, quand le mot est trop
    technique pour être dicté proprement, ou quand quelqu'un dort à côté. */
@@ -2508,6 +2518,9 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 .ev > .pip{grid-column:2}
 .ev > .t{grid-column:3;justify-self:end}
 .ev > .corps{grid-column:1 / -1}
+/* L'heure est posee la premiere, en derniere colonne : sans rangee imposee, le nom et la
+   pastille passaient dessous, et chaque message payait une ligne vide sur un telephone. */
+.ev > :is(.badge,.pip,.t){grid-row:1}
 /* Seules les lignes qui arrivent VRAIMENT en direct s'animent. Animer le rejeu d'historique
    lancerait cinq cents animations d'un coup, ce qui fait exactement l'effet inverse. */
 @keyframes pose{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
@@ -2675,8 +2688,10 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
    suivre, mais elle ne se presente plus comme la reponse — ni le meme blanc, ni un bouton
    pour l'ecouter. Un tour n'a qu'une reponse : la derniere chose qu'il ecrit. */
 .g-texte.etape .badge{color:#6b7580}
-.g-texte.etape .corps{color:#98a3b0;font-size:13px}
-.g-texte.etape .corps strong{color:#b9c3cf}
+/* C'est aussi le TITRE des actions rangees dessous : a 13 px gris sur gris, on lisait la liste
+   sans voir de quelle tache elle parlait. */
+.g-texte.etape .corps{color:#c3ccd6;font-size:14px}
+.g-texte.etape .corps strong{color:#dbe2ea}
 .g-texte.etape .corps h4{color:#aab4c0;font-size:13.5px}
 /* ── Le rythme vertical de ce qu'on lit ───────────────────────────────────────────────
    Un seul ecart entre deux blocs (.72em), un titre qui prend son air AU-DESSUS et pas
@@ -2736,20 +2751,46 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 .g-texte .corps a{color:#79cfdc;text-decoration-color:#79cfdc66;
   text-underline-offset:2px}
 .g-texte .corps a:hover{text-decoration-color:#79cfdc}
-.g-outil .badge{color:var(--outil)}
-/* L'action tient sur une ligne et une seule : elle partage l'ecran avec la conversation. */
-.g-outil .corps{display:flex;align-items:baseline;gap:8px;white-space:normal}
-.g-outil .quoi{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap}
-.g-outil .args{flex:none}
-.g-outil .args summary{list-style:none;cursor:pointer;color:#6b7684;font-size:13px;
-  padding:0 4px;border-radius:4px}
-.g-outil .args summary::-webkit-details-marker{display:none}
-.g-outil .args summary:hover{color:var(--texte);background:#1a1f27}
-/* Deplie, le detail reprend toute la largeur : c'est la qu'on vient lire, pas survoler. */
-.g-outil .args[open]{flex:1 1 100%}
-.g-outil .args[open] summary{color:var(--texte)}
-.g-outil .args pre{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+/* ── Ce que Claude FAIT, range par tache ───────────────────────────────────────────────
+   Un seul bloc sous la phrase qui annonce la tache : le bilan d'abord (combien, de quelles
+   sortes, sur quels fichiers), puis les actions en phrases ENTIERES. Rien ne se coupe d'un
+   « … » : la fin d'une phrase est souvent la seule partie qui dise ce qui change. */
+.ev.g-outil.bloc{display:block;margin:2px 0 0 9px;padding:0 0 0 10px;border-radius:0;
+  border-left:2px solid #d2992255}
+/* Le travail d'un delegue vit sous l'action qui l'a lance : pose a part dans le flux, il
+   coupait la tache en deux et le compte ne voulait plus rien dire. Violet, comme tout ce
+   qui tourne a cote — le rouge des autorisations annoncait un echec. */
+.ev.g-outil.bloc.delegue{border-left-color:#8957e5;padding:4px 8px 4px 10px;
+  border-radius:0 10px 10px 0}
+.bloc-action > .ev.g-outil.bloc.delegue{margin:2px 0 6px 8px}
+.g-outil > .badge{display:none}
+.ev.g-outil > .corps{white-space:normal;font-size:13.5px;line-height:1.45}
+.g-outil :is(.bloc-tete,.bloc-action > button){display:flex;width:100%;margin:0;border:0;
+  background:none;font:inherit;text-align:left;cursor:pointer;border-radius:8px}
+.g-outil :is(.bloc-tete,.bloc-action,.bloc-detail)[hidden]{display:none}
+.g-outil .bloc-tete{flex-direction:column;gap:1px;padding:3px 26px 3px 4px;position:relative;
+  color:#9aa5b1}
+.g-outil .bloc-tete:disabled{cursor:default}
+.g-outil .bloc-tete b{color:var(--texte);font-weight:600}
+.g-outil .bloc-titre{color:#d2b7ff;font-weight:600}
+.g-outil .bloc-rate{color:#ff8f87;font-weight:600;white-space:nowrap}
+.g-outil .bloc-fichiers{overflow-wrap:anywhere}
+.g-outil .puce-fond{flex:none;font-size:13px;border-color:#8957e5}
+/* Le chevron n'existe que s'il y a quelque chose a deplier : une fleche sans effet se
+   represse trois fois. */
+.g-outil .bloc-tete:not(:disabled)::after{content:"";position:absolute;right:9px;top:11px;
+  width:7px;height:7px;border:solid #8b96a3;border-width:0 1.8px 1.8px 0;
+  transform:rotate(45deg);transition:transform .15s}
+.g-outil .bloc-tete[aria-expanded="true"]:not(:disabled)::after{transform:rotate(-135deg);top:15px}
+.g-outil .bloc-action > button{gap:9px;align-items:baseline;padding:3px 4px;color:#b6c0cb}
+.g-outil .bloc-action > button > .pip{flex:none}
+.g-outil .bloc-phrase{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.g-outil :is(.bloc-tete:not(:disabled),.bloc-action > button):hover{background:#1a1f27}
+.g-outil .bloc-detail{margin:2px 0 8px 24px}
+.g-outil .bloc-note{color:var(--faible);font-size:13px;margin:4px 0 2px}
+.g-outil .bloc-detail pre{margin:0;padding:8px 10px;max-height:46vh;overflow:auto;
+  font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;
+  background:#0f1319;border:1px solid var(--bord);border-radius:8px}
 .g-resultat .badge{color:#7d8590} .g-resultat .corps{color:var(--faible);font-size:13px}
 .g-ordre .badge{color:var(--tour)} .g-ordre .corps{color:#aab6c6;font-size:13px}
 /* La bascule d'effort. Discrete par construction : elle n'arrive que quand elle change
@@ -2906,8 +2947,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   padding:4px 0;color:inherit;font:inherit;cursor:pointer}
 #fond-detail .agent+.agent,#fond-detail .agent+.tache,#fond-detail .tache+.agent{
   margin-top:6px;padding-top:6px;border-top:1px solid #ffffff14}
-#fond-detail .fait{display:block;color:#d2b7ff;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fond-detail .fait{display:block;color:#d2b7ff;overflow-wrap:anywhere}
 #fond-detail .fait::before{content:"↳ ";opacity:.6}
 /* L'avancement d'un workflow, en une barre de 4 px. Six agents dont trois ont fini, ca se
    lit d'un coup d'oeil ; la meme chose ecrite « 3/6 » demande de s'arreter dessus. Elle
@@ -2925,8 +2965,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 #fond-detail li b{font-weight:600}
 #fond-detail .agent .plie{float:right;opacity:.5;margin-left:8px}
 #fond-detail .chemin{margin:4px 0 0;padding-left:16px;opacity:.75}
-#fond-detail .chemin li{list-style:"· ";white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis}
+#fond-detail .chemin li{list-style:"· ";overflow-wrap:anywhere}
 /* Une action d'un delegue, dans le flux. Sans cette marque elle est identique a une action
    du tour principal : on lisait le travail de l'agent comme si Claude le faisait lui-meme,
    ce qui est exactement ce qui rendait un run incomprehensible. */
@@ -3099,11 +3138,20 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      journal pleine largeur. A 10 px de gouttiere il restait donc UN pixel entre une bulle
      et le bord de l'ecran, et zero en dessous de 420 px : le texte semblait sortir de la
      page. Les bulles ne remontent plus, et la gouttiere a de quoi respirer. */
-  #flux { padding: 10px 14px 0; }
+  #flux { padding: 10px 14px 52px; }
   body { padding-bottom: calc(var(--barre) + 24px); }
   .ev .corps pre, .ev .corps code { font-size: 12px; max-width: 100%; overflow-x: auto;
                                     white-space: pre-wrap; overflow-wrap: anywhere; }
   .lecture button { min-height: 32px; padding: 4px 12px; }
+  /* Chaque action se touche pour son detail : 40 px, comme tout ce qui se presse. */
+  .ev.g-outil > .corps { font-size: 14px; }
+  .g-outil .bloc-action > button { min-height: 40px; padding: 9px 4px; }
+  .g-outil .bloc-tete:not(:disabled) { min-height: 44px; padding: 10px 28px 10px 4px; }
+  .g-outil .bloc-tete:not(:disabled)::after { top: 16px; }
+  .g-outil .bloc-tete[aria-expanded="true"]:not(:disabled)::after { top: 20px; }
+  .g-outil .bloc-detail { margin-left: 4px; }
+  .ev.g-outil .bloc-detail pre { font-size: 13px; }
+  .g-texte.etape .corps { font-size: 14.5px; }
 
   /* --- Barre de saisie ---------------------------------------------------------
      Le decoupage en deux lignes vaut maintenant a toutes les tailles : il ne reste ici
@@ -3431,6 +3479,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
       <span class="spin"></span>
       <span id="cogite-mesure">envoyé…</span>
       <span id="mot"></span><span class="points"><i>.</i><i>.</i><i>.</i></span>
+      <div id="cogite-tache" hidden></div>
     </div>
     <div id="en-attente" hidden></div>
     <!-- Ce qui attend la fin du tour pour partir tout seul, dans un tour NEUF. -->
@@ -3602,8 +3651,8 @@ const GROUPES = [
   { nom: "Travail", aide: "ce que Claude fait pendant qu'il travaille", genres: [
     { g: "pensee",   lib: "réflexion", quoi: "sa réflexion, au fil de sa production" },
     { g: "texte",    lib: "écrit",     quoi: "sa réponse écrite, mise en forme — c'est celle qu'on lit" },
-    { g: "outil",    lib: "outil",     quoi: "chaque action : lecture, édition, commande" },
-    { g: "resultat", lib: "résultat",  quoi: "la sortie des outils — souvent longue", cache: true },
+    { g: "outil",    lib: "actions",   quoi: "ce qu'il fait, rangé par tâche — touche une action pour son détail" },
+    { g: "resultat", lib: "résultat",  quoi: "la sortie de chaque action — souvent longue", cache: true },
     // Décoché par défaut : sur un téléphone, ce bilan chiffré s'intercale entre deux
     // choses à lire sans rien apprendre à qui écoute — le nombre d'actions et les jetons
     // se regardent après coup, pas au milieu d'une conversation. Il reste coché d'un
@@ -3678,6 +3727,10 @@ for (const fam of GROUPES) {
 const flux = document.getElementById("flux");
 const barre = document.getElementById("filtres");
 let suivre = true, actions = 0, jetons = 0, quota = [];
+// Ce que Claude FAIT, rangé par tâche (voir `poserAction`).
+const lesActions = new Map();      // identifiant de l'action -> son état et ses éléments
+const blocsDelegues = new Map();   // l'action qui a délégué -> le bloc de ce délégué
+let blocOuvert = null, titreTache = "", actionsTour = 0;
 // Le numéro du dernier événement affiché. Toute la protection contre les doublons tient
 // là : le serveur numérote, la page ignore ce qui est déjà passé. Ça couvre le rejeu
 // d'historique à la reconnexion ET le cas où deux sockets seraient vivantes en même temps.
@@ -3711,6 +3764,8 @@ function appliquerFiltres() {
     if (!el.dataset.g) continue;
     el.style.display = (actifs.has(el.dataset.g) || el.dataset.toujours) ? "" : "none";
   }
+  // La sortie d'une action vit sous son action, pas sur une ligne à elle.
+  for (const a of lesActions.values()) majDetail(a);
 }
 
 for (const fam of GROUPES) {
@@ -4107,30 +4162,6 @@ function nomDeChemin(chemin) {
 
 function corps(e) {
   switch (e.genre) {
-    case "outil": {
-      // Une seule ligne, quoi qu'il arrive. Ce que fait l'outil est desormais une phrase —
-      // « Cherche la définition de la fonction de résumé » plutot que « cd » — et une phrase
-      // se replie sur deux lignes des qu'on la lit sur un telephone. L'action tronquee en
-      // fin reste lisible : l'information utile est au debut. Le texte entier va dans
-      // l'infobulle, et les arguments disent le reste.
-      //
-      // Le depliant des arguments passe SUR la ligne au lieu de dessous. Il y occupait une
-      // rangee entiere pour un mot, sous chaque outil : sur un tour de vingt actions, ça
-      // faisait vingt lignes de « arguments » a faire defiler pour rien. Replie en « ⋯ »
-      // a droite, il rend cette place — de quoi payer largement la phrase qu'on affiche.
-      const quoi = `${ech(e.nom)} ${ech(e.cible || "")}`.trim();
-      const args = e.args
-        ? `<details class="args"><summary title="voir les arguments">⋯</summary>`
-          + `<pre>${ech(JSON.stringify(e.args, null, 2))}</pre></details>`
-        : "";
-      // « lance en fond » : sans ca, la ligne est identique a celle d'un outil qui a rendu
-      // sa reponse dans le tour, et rien ne dit que le resultat affiche juste dessous n'est
-      // qu'un accuse de reception.
-      const fond = e.fond ? `<span class="puce-fond" title="lancé en arrière-plan : le `
-        + `résultat arrivera plus tard">en fond</span>` : "";
-      return `<span class="quoi" title="${ech(quoi)}"><code>${ech(e.nom)}</code> `
-        + `${ech(e.cible || "")}</span>${fond}${args}`;
-    }
     case "effort": {
       // Une bascule automatique se lit d'un coup : d'ou l'on vient, ou l'on va, et pourquoi.
       // La raison compte autant que le niveau — « élevé » seul laisse croire a un caprice,
@@ -4286,6 +4317,7 @@ function resoudre(cle, etat, pourquoi) {
   encours.delete(cle);
   el.className = "pip " + etat;
   if (pourquoi) el.title = pourquoi;
+  if (cle.startsWith("outil:")) finirAction(cle.slice(6), etat);
   majActivite();
 }
 
@@ -4350,7 +4382,7 @@ function majActivite() {
     bouts.push(`<span class="act ${nom}">${lib}</span>`);
   }
   if (outils) {
-    bouts.push(`<span class="act outil">${outils} outil${outils > 1 ? "s" : ""}</span>`);
+    bouts.push(`<span class="act outil">${outils} action${outils > 1 ? "s" : ""}</span>`);
   }
   if (tachesFond.length) {
     const n = tachesFond.length;
@@ -4552,6 +4584,9 @@ function nouveauTour(parTravail) {
   const inter = parTravail && ligneEcoute && ligneEcoute.estInterjection ? ligneEcoute : null;
   numTour++;
   ligneEcrit = null; ligneEcoute = inter; ligneReponse = null; voixRepliee = null;
+  cloreBloc();
+  titreTache = "";
+  if (parTravail) actionsTour = 0;
 }
 
 // --- ce qui a deja ete ecoute --------------------------------------------------------------
@@ -4725,6 +4760,284 @@ function debutDuTourSuivant(ligne) {
   return null;
 }
 
+// --- ce que Claude FAIT ----------------------------------------------------------------------
+//
+// « Il y a marqué outils, des trucs illisibles, et trois petits points : je vois même pas la
+// tâche en entier » (27 décembre 2026). Mesuré sur 30 conversations : 232 actions sur 242
+// s'appellent « Bash », et 78 % des lignes étaient coupées à la largeur d'un téléphone.
+//
+// Une tâche, c'est la phrase que Claude écrit avant de se remettre au travail (« étape »),
+// puis tout ce qu'il fait jusqu'à la suivante. Ces actions vivent dans UN bloc, sous leur
+// phrase : combien, de quelles sortes, sur quels fichiers. Pendant le travail on voit les
+// dernières ; la tâche finie, il ne reste que le bilan, et il se déplie.
+const SORTES = [
+  ["modification", "modification", "modifications"], ["test", "vérification", "vérifications"],
+  ["livraison", "livraison", "livraisons"], ["lecture", "lecture", "lectures"],
+  ["recherche", "recherche", "recherches"], ["web", "recherche web", "recherches web"],
+  ["délégation", "délégation", "délégations"], ["commande", "commande", "commandes"],
+];
+const LIGNES_VUES = 3;       // au-delà, le bloc se replie
+const DETAIL_MAX = 4000;     // une sortie de mille lignes gèle un téléphone
+// Ce qui met fin à une tâche. Pas la réflexion ni une autorisation : elles s'intercalent, et
+// le travail reprend derrière — le compte repartirait de zéro au milieu de la même tâche.
+const CLOT_BLOC = new Set(["toi", "texte", "voix", "question", "tour", "arret", "erreur",
+                           "reprise", "reprise_auto"]);
+
+// La première phrase de ce qui a été écrit, sans sa mise en forme : c'est le nom de la tâche.
+function premierePhrase(md) {
+  const ligne = String(md || "").split("\n")
+    .map(l => l.replace(/^[#>*\-\s]+/, "").replace(/[*_`]+/g, "").trim()).find(Boolean) || "";
+  const phrase = (/^.{12,}?[.!?](?=\s|$)/.exec(ligne) || [ligne])[0].replace(/[.:]$/, "").trim();
+  return phrase.length > 160 ? phrase.slice(0, 157).replace(/\s+\S*$/, "") + "…" : phrase;
+}
+
+function dureeEnClair(s) {
+  s = Math.round(s);
+  if (s < 60) return s + " s";
+  return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s`
+    : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+}
+
+function ouvrirBloc(e) {
+  const el = document.createElement("div");
+  // Un délégué travaille SOUS l'action qui l'a lancé : la tâche garde un seul compte.
+  const parent = e.parent ? lesActions.get(e.parent) : null;
+  el.dataset.g = "outil";
+  el.style.display = parent || actifs.has("outil") ? "" : "none";
+  const badge = document.createElement("div"), corpsBloc = document.createElement("div");
+  badge.className = "badge"; badge.textContent = LIB.outil;
+  corpsBloc.className = "corps";
+  const tete = document.createElement("button"), lignes = document.createElement("div");
+  tete.type = "button"; tete.className = "bloc-tete"; tete.hidden = true;
+  lignes.className = "bloc-lignes";
+  corpsBloc.append(tete, lignes);
+  el.append(badge, corpsBloc);
+  el.tour = numTour;
+  const bloc = {
+    el, tete, lignes, actions: [], clos: false, deplie: false, delegue: !!e.parent, parent,
+    rejoue: enRejeu, suivi: agentsEnCours.some(x => x.id === e.parent), titre: e.parent ? "" : titreTache,
+    classes: "ev g-outil bloc" + (e.passe ? " passe" : "") + (e.parent ? " delegue" : "")
+             + (enRejeu || e.passe ? "" : " neuve"),
+  };
+  tete.onclick = () => { bloc.deplie = !bloc.deplie; majBloc(bloc); };
+  if (parent) { parent.delegue = bloc; parent.el.appendChild(el); }
+  else flux.appendChild(el);
+  return bloc;
+}
+
+function cloreBloc() {
+  const b = blocOuvert;
+  if (!b) return;
+  blocOuvert = null;
+  b.clos = true;
+  // Quelqu'un lit le détail d'une action : on ne lui referme pas la page sous les yeux.
+  if (b.actions.some(a => a.ouvert)) b.deplie = true;
+  majBloc(b);
+}
+
+// Un délégué qui a rendu son rapport se replie comme une tâche finie. En fond, son résultat
+// n'est qu'un accusé de réception : c'est sa sortie de la liste des agents qui le dit.
+function cloreDelegue(b, clos = true) {
+  if (b.clos === clos) return;
+  b.clos = clos;
+  majBloc(b);
+  if (b.parent) majBloc(b.parent.bloc);
+}
+function cloreDelegues() {
+  for (const [id, b] of blocsDelegues) {
+    if (agentsEnCours.some(a => a.id === id)) { b.suivi = true; cloreDelegue(b, false); }
+    else if (b.suivi || b.rejoue) cloreDelegue(b);
+  }
+}
+
+// Le bloc qui reçoit cette action. Une réflexion a pu se poser sous lui : il redescend, sinon
+// ce qui se fait MAINTENANT se passerait hors de l'écran.
+function blocPour(e) {
+  if (e.parent) {
+    if (!blocsDelegues.has(e.parent)) blocsDelegues.set(e.parent, ouvrirBloc(e));
+    return blocsDelegues.get(e.parent);
+  }
+  if (blocOuvert) {
+    const lignes = [...flux.children];
+    const dessous = lignes.slice(lignes.indexOf(blocOuvert.el) + 1);
+    if (dessous.some(l => l.style.display !== "none")) {
+      blocOuvert.classes = blocOuvert.classes.replace(" neuve", "");
+      flux.appendChild(blocOuvert.el);
+    }
+  }
+  if (!blocOuvert) blocOuvert = ouvrirBloc(e);
+  return blocOuvert;
+}
+
+function poserAction(e) {
+  if (!e.parent) {
+    // Ce qui était écrit juste avant n'était pas une réponse : c'est le titre de ce qui suit.
+    const etape = ligneEcrit || enSuspens;
+    cloreEcrit();
+    if (etape) titreTache = etape.estEtape ? premierePhrase(etape.brutMd) : "";
+  }
+  const bloc = blocPour(e), id = e.id || "?";
+  const a = {
+    bloc, etat: etatInitial(e), ouvert: false, sortie: "", args: e.args || null, h: e.h || "",
+    // Un agent lancé avant cette version n'envoie que le nom et la cible.
+    dit: e.dit || [e.nom, e.cible].filter(Boolean).join(" ") || "Action",
+    sorte: e.sorte || "commande", fichiers: e.fichiers || [], langues: e.langues || [],
+    debut: !e.passe && typeof e.t === "number" ? e.t : null, fin: null,
+  };
+  a.el = document.createElement("div");
+  a.el.className = "bloc-action";
+  a.bouton = document.createElement("button");
+  a.bouton.type = "button";
+  a.bouton.setAttribute("aria-expanded", "false");
+  a.pip = document.createElement("span");
+  a.pip.className = "pip " + a.etat;
+  const phrase = document.createElement("span");
+  phrase.className = "bloc-phrase";
+  phrase.textContent = a.dit;
+  a.bouton.append(a.pip, phrase);
+  if (e.fond) {
+    // Sans ça, rien ne dit que le résultat affiché dessous n'est qu'un accusé de réception.
+    const fond = document.createElement("span");
+    fond.className = "puce-fond";
+    fond.title = "lancé en arrière-plan : le résultat arrivera plus tard";
+    fond.textContent = "en fond";
+    a.bouton.append(fond);
+  }
+  a.detail = document.createElement("div");
+  a.detail.className = "bloc-detail";
+  a.detail.hidden = true;
+  a.bouton.onclick = () => { a.ouvert = !a.ouvert; majDetail(a); };
+  a.el.append(a.bouton, a.detail);
+  bloc.lignes.appendChild(a.el);
+  bloc.actions.push(a);
+  const cle = cleDeSuivi(e);
+  if (cle) marquer(cle, a.pip);
+  lesActions.set(id, a);
+  if (!e.passe) { actions++; if (!e.parent) actionsTour++; }
+  // Un délégué travaille à côté : ce que Claude écrit au même moment ne se coupe pas en deux.
+  if (!e.parent) dernier = bloc.el;
+  majBloc(bloc);
+}
+
+// Le verdict d'une action. `resoudre` a déjà changé sa pastille.
+function finirAction(id, etat) {
+  const a = lesActions.get(id);
+  if (!a) return;
+  a.etat = etat;
+  if (a.delegue) cloreDelegue(a.delegue);
+  majBloc(a.bloc);
+}
+
+// La sortie rejoint son action au lieu d'ouvrir une ligne loin d'elle.
+function poserResultat(e) {
+  const a = lesActions.get(e.id), etat = e.echec ? "echec" : "ok";
+  a.sortie = e.texte || "";
+  if (a.debut != null && typeof e.t === "number") a.fin = e.t;
+  const pourquoi = e.echec ? "l'action a renvoyé une erreur" : (e.texte ? "" : "sans sortie");
+  if (encours.has("outil:" + e.id)) resoudre("outil:" + e.id, etat, pourquoi);
+  else {
+    a.pip.className = "pip " + etat;
+    if (pourquoi) a.pip.title = pourquoi;
+    finirAction(e.id, etat);
+  }
+  majDetail(a);
+}
+
+// Ce que l'action a lancé, tel quel : la commande, le passage remplacé, le motif.
+function argumentsEnClair(a) {
+  const g = a.args;
+  if (!g) return "";
+  if (g.command) return String(g.command);
+  if (g.old_string != null || g.new_string != null) {
+    return `${g.file_path || ""}\n\n— avant —\n${g.old_string || ""}\n\n— après —\n${g.new_string || ""}`;
+  }
+  if (g.content != null && g.file_path) return `${g.file_path}\n\n${g.content}`;
+  return Object.entries(g).filter(([cle]) => cle !== "description")
+    .map(([cle, v]) => `${cle} : ${typeof v === "string" ? v : JSON.stringify(v, null, 2)}`).join("\n");
+}
+function borner(texte) {
+  const t = String(texte || "");
+  return t.length > DETAIL_MAX
+    ? t.slice(0, DETAIL_MAX) + `\n[… ${(t.length - DETAIL_MAX).toLocaleString("fr")} caractères de plus]`
+    : t;
+}
+function majDetail(a) {
+  const sortieSeule = !a.ouvert && a.sortie && actifs.has("resultat");
+  a.detail.hidden = !a.ouvert && !sortieSeule;
+  a.bouton.setAttribute("aria-expanded", a.ouvert ? "true" : "false");
+  if (a.detail.hidden) { a.detail.innerHTML = ""; return; }
+  const bouts = [];
+  if (a.ouvert) {
+    const duree = a.fin != null && a.fin - a.debut >= 1 ? dureeEnClair(a.fin - a.debut) : "";
+    const note = [a.h, duree].filter(Boolean).join(" · ");
+    if (note) bouts.push(`<div class="bloc-note">${ech(note)}</div>`);
+    const lance = argumentsEnClair(a);
+    if (lance) bouts.push(`<pre>${ech(borner(lance))}</pre>`);
+    bouts.push(`<div class="bloc-note">${a.sortie ? "résultat"
+      : a.etat === "encours" ? "en cours…" : "rien d'affiché en retour"}</div>`);
+  }
+  if (a.sortie) bouts.push(`<pre>${ech(borner(a.sortie))}</pre>`);
+  a.detail.innerHTML = bouts.join("");
+}
+
+// « tableau.py, worker.py et 3 autres (Python, HTML) »
+function fichiersDuBloc(b) {
+  const de = (sortes) => b.actions.filter(a => sortes.includes(a.sorte));
+  let source = de(["modification"]).filter(a => a.fichiers.length), mot = "modifié";
+  if (!source.length) { source = de(["lecture", "recherche"]); mot = "consulté"; }
+  const noms = [...new Set(source.flatMap(a => a.fichiers))];
+  if (!noms.length) return "";
+  const langues = [...new Set(source.flatMap(a => a.langues))].slice(0, 4);
+  const reste = noms.length - 4;
+  const s = noms.length > 1 ? "s" : "";
+  return `Fichier${s} ${mot}${s} : ${noms.slice(0, 4).join(", ")}`
+    + (reste > 0 ? ` et ${reste} autre${reste > 1 ? "s" : ""}` : "")
+    + (langues.length ? ` (${langues.join(", ")})` : "");
+}
+
+function majBloc(b) {
+  const n = b.actions.length, repliable = n > LIGNES_VUES;
+  b.actions.forEach((a, i) => {
+    const tourne = a.etat === "encours" || (a.delegue && !a.delegue.clos);
+    a.el.hidden = repliable && !b.deplie && !a.ouvert && !tourne
+      && (b.clos || i < n - LIGNES_VUES);
+  });
+  b.el.className = b.classes + (repliable && b.deplie ? " deplie" : "");
+  b.tete.hidden = n < 2 && !b.delegue;
+  b.tete.disabled = !repliable;
+  b.tete.setAttribute("aria-expanded", !repliable || b.deplie ? "true" : "false");
+  const sortes = SORTES.map(([cle, un, des]) => {
+    const k = b.actions.filter(a => a.sorte === cle).length;
+    return k ? `${k} ${k > 1 ? des : un}` : "";
+  }).filter(Boolean);
+  const rates = b.actions.filter(a => a.etat === "echec").length;
+  const fini = b.actions.every(a => a.etat !== "encours");
+  const fins = b.actions.map(a => a.fin).filter(t => t != null);
+  const duree = fini && fins.length ? Math.max(...fins) - Math.min(
+    ...b.actions.map(a => a.debut).filter(t => t != null)) : 0;
+  const fichiers = fichiersDuBloc(b);
+  b.tete.innerHTML = (b.delegue ? `<span class="bloc-titre">Ce que fait l'agent</span>` : "")
+    + `<span class="bloc-compte"><b>${n} action${n > 1 ? "s" : ""}</b>`
+    + (sortes.length ? " · " + sortes.join(", ") : "")
+    + (rates ? ` · <span class="bloc-rate">${rates} échec${rates > 1 ? "s" : ""}</span>` : "")
+    + (duree >= 10 ? " · " + dureeEnClair(duree) : "") + "</span>"
+    + (fichiers ? `<span class="bloc-fichiers">${ech(fichiers)}</span>` : "");
+  if (b === blocOuvert) majTache();
+}
+
+// Sur quoi il travaille, contre la barre de saisie — seulement quand on a remonté le fil. En
+// bas, le bloc est juste au-dessus : le redire ferait lire deux fois la même chose.
+function majTache() {
+  const z = document.getElementById("cogite-tache");
+  if (!z) return;
+  const b = blocOuvert, a = b && b.actions[b.actions.length - 1];
+  z.hidden = suivre || !a;
+  if (z.hidden) return;
+  const n = b.actions.length;
+  z.innerHTML = (b.titre ? `<b>${ech(b.titre)}</b>` : "")
+    + `<span>${n}${n > 1 ? "ᵉ" : "ʳᵉ"} action : ${ech(a.dit)}</span>`;
+}
+
 function ajouter(e) {
   if (e.genre === "config") { carteConfig(e); return; }
   // Une question neuve ouvre un tour neuf : ce qui a été écrit avant ne s'écoute plus avec
@@ -4747,6 +5060,18 @@ function ajouter(e) {
   // Le rappel du dernier échange revient à chaque reconnexion, sans numéro. Celui qui est
   // déjà à l'écran n'a pas besoin d'y être deux fois.
   if (e.genre === "texte" && e.rappel && e.rid && lignesRid.has(e.rid)) return;
+  if (e.genre === "outil") {
+    if (!e.parent) { clearTimeout(echeances.pensee); resoudre("pensee", "ok"); }
+    poserAction(e);
+    majCompteurs();
+    if (suivre) window.scrollTo(0, document.body.scrollHeight);
+    return;
+  }
+  if (e.genre === "resultat" && e.id && lesActions.has(e.id)) {
+    poserResultat(e);
+    if (suivre) window.scrollTo(0, document.body.scrollHeight);
+    return;
+  }
   // Un résultat vide sert à clore l'indicateur de son outil, pas à remplir le flux d'une
   // ligne sans contenu.
   if (e.genre === "resultat" && !e.texte && e.id) {
@@ -4778,12 +5103,6 @@ function ajouter(e) {
   // c'est-a-dire tous les debriefs — perdait son bouton des le deuxieme. D'ou des messages
   // verts sans aucun moyen de les ecouter, sans regle apparente.
   const propos = dernier && dernier.querySelector(".propos");
-  // Un outil qui demarre CLOT ce qui etait ecrit : Claude a repris son travail, donc ce
-  // qu'il venait d'ecrire n'etait pas sa reponse mais une etape.
-  //
-  // Dans l'historique aussi : une étape y gardait l'allure d'une réponse, sans le bouton.
-  // Mais pas l'outil d'un sous-agent, qui tourne en fond pendant que Claude conclut.
-  if (e.genre === "outil" && !e.parent) cloreEcrit();
   // Le debrief parle rejoint la reponse ecrite au lieu d'ouvrir sa propre ligne.
   const replie = replierVoix(e);
   // La ligne que CET evenement alimente. Pas forcement la derniere du flux : un bloc ecrit
@@ -4853,7 +5172,10 @@ function ajouter(e) {
     if (e.genre === "voix") { ligne.idVoix = e.id || null; ligne.estInterjection = !e.id; }
     if (e.genre === "texte") ligne.brutMd = e.texte || "";
     if (avant) flux.insertBefore(ligne, avant);
-    else { flux.appendChild(ligne); dernier = ligne; }
+    else {
+      if (CLOT_BLOC.has(e.genre)) cloreBloc();
+      flux.appendChild(ligne); dernier = ligne;
+    }
     cible = ligne;
     if (e.genre === "texte") { ligneEcrit = ligne; ligneReponse = ligne; }
     nouvelle = true;
@@ -4907,8 +5229,8 @@ function ajouter(e) {
     // La lecture part du bouton, jamais de l'arrivee d'un message.
     suivreReponse(e);
   }
-  // La réflexion s'arrête dès qu'elle produit quelque chose : du texte, ou un outil.
-  if (e.genre === "texte" || e.genre === "outil") {
+  // La réflexion s'arrête dès qu'elle produit quelque chose : du texte, ou une action (plus haut).
+  if (e.genre === "texte") {
     clearTimeout(echeances.pensee); resoudre("pensee", "ok");
   }
   if (e.genre === "tour") toutClore("tour terminé");
@@ -4956,7 +5278,6 @@ function ajouter(e) {
     majReglages();
     majMesureCogitation();
   }
-  if (e.genre === "outil" && !e.passe) actions++;
   if (e.genre === "tour" && e.jetons) jetons += e.jetons;
   majCompteurs();
   if (suivre) window.scrollTo(0, document.body.scrollHeight);
@@ -5478,7 +5799,7 @@ function libelleHorsTour() {
     if (encours.has(nom)) return LIB_ACT[nom] + "…";
   }
   const outils = [...encours.keys()].filter(c => c.startsWith("outil:")).length;
-  if (outils) return outils + " outil" + (outils > 1 ? "s" : "") + " en cours";
+  if (outils) return outils + " action" + (outils > 1 ? "s" : "") + " en cours";
   if ([...encours.keys()].some(c => c.startsWith("question:"))) return "en attente de ta réponse";
   return "";
 }
@@ -5488,6 +5809,9 @@ function libelleHorsTour() {
 function majMesureCogitation() {
   const el = document.getElementById("cogite-mesure");
   if (!el) return;
+  majTache();
+  // Un mot tire au sort n'occupe l'oeil que tant qu'il n'y a rien de vrai a dire.
+  zoneMot.hidden = actionsTour > 0;
   const s = debutTravail != null ? Math.round((Date.now() - debutTravail) / 1000) : 0;
   const duree = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
   // Hors tour, ce bandeau ne parle PAS d'un envoi. Il s'allume aussi pour la parole du
@@ -5514,9 +5838,10 @@ function majMesureCogitation() {
   // valent mieux qu'un seul qui melange les deux.
   if (contexteTour) bouts.push(motDesJetons(contexteTour));
   if (sortieTour) bouts.push(`+${motDesJetons(sortieTour).replace(" jetons", "")}`);
-  // Le nombre d'allers-retours du modele : c'est lui qui explique un tour long sans texte a
-  // l'ecran — Claude lit, appelle un outil, relit. Au-dela de un, il vaut d'etre dit.
-  if (echangesTour > 1) bouts.push(`${echangesTour} échanges`);
+  // Ce qu'il a FAIT depuis le debut du tour. Les allers-retours du modele n'expliquent un tour
+  // long que tant qu'il n'a rien fait : apres, ils disent la meme chose en moins clair.
+  if (actionsTour) bouts.push(`${actionsTour} action${actionsTour > 1 ? "s" : ""}`);
+  else if (echangesTour > 1) bouts.push(`${echangesTour} échanges`);
   el.textContent = bouts.join(" · ");
   el.className = "recu";
 }
@@ -6491,6 +6816,7 @@ function recevoir(e, etat = false) {
       enRejeu = true;
       try { e.evenements.filter(ev => !dejaVu(ev)).forEach(ajouter); }
       finally { enRejeu = false; }
+      cloreDelegues();
       return;
     }
     if (etat) {
@@ -6566,6 +6892,7 @@ function recevoir(e, etat = false) {
       idReponse = null; texteReponse = "";
       lignesVoix.clear();
       lignesRid.clear(); enSuspens = null; ligneLue = null; tourOuvert = false;
+      lesActions.clear(); blocsDelegues.clear(); blocOuvert = null; actionsTour = 0;
       majCompteurs();
       // La barre aussi, et sans condition : ce qu'elle porte appartient à la conversation
       // qu'on quitte. Le garder l'enverrait à la suivante, qui n'a rien demandé — c'est la
@@ -6621,6 +6948,7 @@ function recevoir(e, etat = false) {
       for (const id of [...agentsDeplies]) {
         if (!agentsEnCours.some(a => a.id === id)) agentsDeplies.delete(id);
       }
+      cloreDelegues();
       majActivite();
       return;
     }
@@ -6721,7 +7049,7 @@ function recevoir(e, etat = false) {
         nouveauTour(true);
       }
       if (!etat) tourOuvert = !!e.actif;
-      if (!e.actif) toutClore("travail terminé");
+      if (!e.actif) { toutClore("travail terminé"); cloreBloc(); }
       debutTravail = e.actif ? Date.now() : null;
       if (e.actif && !minuteur) minuteur = setInterval(majTravail, 1000);
       majTravail();
@@ -9694,7 +10022,7 @@ function recalerFond(d) {
     }
   }
   if (!d.delegues && agentsEnCours.length) {
-    agentsEnCours = []; agentsDeplies.clear(); change = true;
+    agentsEnCours = []; agentsDeplies.clear(); cloreDelegues(); change = true;
   }
   if (change) majActivite();
 }
@@ -10283,6 +10611,7 @@ function majSuivre() {
   // bouton. Et un document plus court que la fenetre est toujours « en bas ».
   const loin = total > hauteur && hauteur + position < total - 60;
   suivre = !loin;
+  majTache();
   bouton.style.display = loin ? "block" : "none";
   // Mesure APRES l'affichage : un element en display:none a une hauteur nulle, et la
   // pile serait remontee de zero — c'est-a-dire pas du tout.

@@ -236,8 +236,8 @@ Puis, en temps réel :
 | **claude** | tout ce que la voix dit, y compris les accusés de réception |
 | **réflexion** | la pensée du modèle, en flux |
 | **écrit** | sa réponse écrite, en flux |
-| **outil** | chaque appel, avec ses **arguments complets** dépliables |
-| **résultat** | ce que l'outil a renvoyé |
+| **actions** | ce qu'il fait, rangé par tâche : combien, de quelles sortes, sur quels fichiers — chaque action se touche pour sa commande et son résultat |
+| **résultat** | la sortie de chaque action, ouverte d'office sous elle |
 | **permission** | la demande et ta décision |
 | **tour** | actions, durée, **jetons** consommés |
 | **quota** | une ligne quand une fenêtre franchit 50, 75 ou 90 % |
@@ -451,12 +451,12 @@ on croit lire une action, on lit un chemin. Un tube est gardé entier, parce que
 `grep -rn X voix/ | head -20` dit son intention complète. Une recherche annonce où elle
 cherche, et un fichier relu partiellement annonce ses lignes.
 
-**Sans prendre un pixel de plus.** Mesuré, avant et après, à largeur d'écran de téléphone :
-366 px pour six actions dans les deux cas. L'action tient sur **une seule ligne**, tronquée
-par une ellipse si besoin — l'information utile est au début, et le texte entier reste en
-infobulle. Le dépliant des arguments est passé **sur** la ligne, replié en `⋯` à droite, au
-lieu d'occuper une rangée entière sous chaque outil : sur un tour de vingt actions, c'étaient
-vingt lignes de « arguments » à faire défiler pour rien.
+**Et la phrase se lit en entier.** Elle a tenu sur une seule ligne, tronquée par une ellipse,
+jusqu'au 27 décembre 2026 : 78 % des actions étaient alors coupées à la largeur d'un téléphone,
+et 23 % arrivaient déjà coupées de l'agent. Elle passe maintenant à la ligne. La place se
+regagne ailleurs : les actions sont rangées sous la phrase qui annonce la tâche, trois au plus
+restent visibles, et la tâche finie se replie sur son bilan — « 9 actions · 3 modifications,
+2 vérifications · Fichiers modifiés : tableau.py, worker.py (Python) ».
 
 **Le vocal depuis le téléphone, enquête et verdict.** Le téléphone n'atteint pas
 claude-talk en direct : il passe par le **socle** — le tableau de bord de la maison, un
@@ -826,7 +826,7 @@ lignes apparaissaient sans qu'on sache si elles tournaient encore, avaient about
 étaient mortes en silence.
 
 - **En-tête** : les activités en cours, non filtrables — `transcription`, `réflexion`,
-  `N outils`, `parole`, chacune avec un cercle qui tourne. C'est la réponse à « est-ce que
+  `N actions`, `parole`, chacune avec un cercle qui tourne. C'est la réponse à « est-ce que
   quelque chose se passe, là, tout de suite ».
 - **Par ligne** : `⟳` en cours, `✓` abouti, `✗` échoué, `–` interrompu. Le verdict des outils
   vient du SDK (`ToolUseBlock.id` ↔ `ToolResultBlock.tool_use_id` + `is_error`), pas d'une
@@ -835,7 +835,8 @@ lignes apparaissaient sans qu'on sache si elles tournaient encore, avaient about
   (*Emberlificotage*, *Déverminage*, *Chauffe-méninges*…). Aucun ne décrit ce qui se passe :
   le vrai avancement est dans le flux juste au-dessus, ce bandeau dit seulement que la
   machine n'est pas morte. Tirage par sac mélangé, donc les quarante passent avant qu'un
-  seul revienne.
+  seul revienne. Le mot s'efface à la première action : le nombre d'actions du tour le
+  remplace, et la tâche en cours s'y ajoute quand on a remonté le fil.
 
 ### Deux réponses, deux métiers : celle qu'on lit, celle qu'on écoute
 
@@ -903,10 +904,10 @@ chacune une liste déroulante :
 
 Quatre genres sont masqués par défaut, parce qu'ils sont bruyants sans être informatifs :
 `log` (journal technique), `partiel` (la transcription en cours), `resultat` (la sortie des
-outils) et `micro` (son état change souvent et ne raconte rien de la conversation).
+actions) et `micro` (son état change souvent et ne raconte rien de la conversation).
 
-Chaque ligne porte **une phrase qui dit à quoi elle sert** (« la sortie des outils — souvent
-longue »), donc le choix se fait sans documentation. Le compteur de la pastille (`4/5`) et son
+Chaque ligne porte **une phrase qui dit à quoi elle sert** (« la sortie de chaque action —
+souvent longue »), donc le choix se fait sans documentation. Le compteur de la pastille (`4/5`) et son
 style disent l'état de la famille sans l'ouvrir : pleine, partielle, ou entièrement coupée.
 `tout` / `rien` évitent cinq clics pour couper une famille de cinq lignes.
 

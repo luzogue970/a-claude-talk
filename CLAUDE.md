@@ -30,6 +30,9 @@ test**, rempli d'un contenu long, sinon l'assertion passe sur un panneau vide et
 protège rien. Les tailles de police, le nombre de lignes qu'un texte occupe vraiment et
 la hauteur des cibles s'y affirment comme le reste.
 
+`rendre()` loge la page dans un cadre en dessous de 500 px : Chrome refuse une fenêtre plus
+étroite, et jusqu'au 27 décembre 2026 « 390 px » en mesurait 500 sans le dire.
+
 
 ## Versions : une tâche finie monte le numéro, et la montée atteint l'app
 
@@ -285,6 +288,26 @@ page rangeait le débrief « dans la dernière chose écrite », or un message e
   réécritures concurrentes s'effacent l'une l'autre.
 - **La page redit tant qu'on n'a pas confirmé** (`ecoutees-a-dire` dans `localStorage`) : une
   écoute se finit souvent téléphone verrouillé, donc liaison coupée.
+
+## Ce que Claude fait se range par tâche, en phrases entières
+
+« Il y a marqué outils, des trucs illisibles, et trois petits points, donc je vois même pas la
+tâche en entier » (27 décembre 2026). Mesuré sur trente conversations : 232 actions sur 242
+s'appellent « Bash », et 78 % des lignes étaient coupées à 390 px, dont 23 % dès l'agent.
+
+- **Une tâche, c'est la phrase que Claude écrit avant de se remettre au travail** (« étape »),
+  puis ses actions jusqu'à la suivante, dans UN bloc : combien, de quelles sortes, quels
+  fichiers, quels langages. Fini, le bloc se replie sur son bilan. `_CONSIGNES` demande cette
+  phrase au modèle : 57 % des groupes d'actions seulement en avaient une.
+- **`recit.decrire` est le seul à nommer une action**, pour le direct (`worker`), l'historique
+  (`journal`) et le panneau des agents. Deux façons de la dire feraient croire à deux actions.
+- **Dans le doute, « commande » et aucun fichier.** La sorte se devine sur le shell : un texte
+  qui parle de `git push` n'est pas une livraison, écrire dans `/tmp` n'est pas modifier le
+  projet. Un compte faux ment avec l'air d'une mesure.
+- **Le travail d'un agent vit sous l'action qui l'a lancé.** Posé dans le flux, il coupait la
+  tâche en deux et le compte ne voulait plus rien dire. En fond, c'est sa sortie de la liste des
+  agents qui le dit fini, pas son résultat : celui-là n'est qu'un accusé de réception.
+- **La tâche se redit contre la barre de saisie quand on a remonté le fil**, et seulement là.
 
 ## `/etat.json` date le TOUR, et c'est autre chose que l'âge de la session
 

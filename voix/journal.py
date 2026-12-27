@@ -964,6 +964,7 @@ def rejouer_session(sid: str, dossier: str | None = None,
         except Exception:
             return [], 0
 
+    import recit
     from worker import _cible
 
     evenements: list[dict] = []
@@ -1057,8 +1058,12 @@ def rejouer_session(sid: str, dossier: str | None = None,
                 outils.append(f"{nom} {cible}".strip())
                 # Une ligne par appel, comme en direct, avec son identifiant : c'est lui qui
                 # rattache le resultat a l'action.
+                # Les memes mots qu'en direct, et des arguments abreges : l'historique repart
+                # vers le telephone a chaque reconnexion.
+                args = bloc.get("input") or {}
                 evenements.append({"genre": "outil", "nom": nom, "cible": cible,
-                                   "id": bloc.get("id")})
+                                   "id": bloc.get("id"), "args": recit.abreger(args),
+                                   **recit.decrire(nom, args)})
 
     clore_tour()
     ecartes = max(0, len(evenements) - limite)

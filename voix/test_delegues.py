@@ -210,13 +210,15 @@ def la_boucle_rattache_le_travail_du_delegue():
         appel("toolu_3", "Read", {"file_path": "/x/worker.py"}),
     ])
     a = vus(w)[0]
-    dire(a["fait"] == "cherché dans titre dans voix",
+    dire(a["fait"] == "Cherche « titre » dans voix",
          f"la page sait ce que l'agent fait à cette seconde : {a['fait']!r}")
     dire(a["combien"] == 2, f"et combien d'actions il a menées : {a['combien']}")
     dire([n for n, _ in w.journal.outils] == ["Agent", "Read"],
          f"le journal du tour ne retient que SON travail : {w.journal.outils}")
 
     lignes = w._tableau.tous("outil")
+    dire(lignes[2]["dit"] == a["fait"] and lignes[2]["sorte"] == "recherche",
+         f"le flux et le panneau racontent la même action avec les mêmes mots : {lignes[2]['dit']!r}")
     dire([bool(d["parent"]) for d in lignes] == [False, True, True, False],
          "chaque ligne du flux dit si elle vient d'un délégué — sans ça elles sont "
          "indiscernables de celles du tour principal")
@@ -241,13 +243,13 @@ def deux_agents_en_parallele_restent_distincts():
     par_nom = {a["nom"]: a for a in vus(w)}
     dire(sorted(par_nom) == ["Chiffrer la reprise", "Lire les tests"],
          f"les deux sont là, chacun nommé : {sorted(par_nom)}")
-    dire(par_nom["Lire les tests"]["fait"] == "lu test_fond.py"
-         and par_nom["Chiffrer la reprise"]["fait"] == "lancé Compter les lignes",
+    dire(par_nom["Lire les tests"]["fait"] == "Lit test_fond.py"
+         and par_nom["Chiffrer la reprise"]["fait"] == "Compter les lignes",
          "et chacun dit ce qu'il fait, sans que l'un porte le travail de l'autre")
     dire(par_nom["Lire les tests"]["combien"] == 2
          and par_nom["Chiffrer la reprise"]["combien"] == 1,
          "le compte d'actions suit chacun séparément")
-    dire(par_nom["Lire les tests"]["actions"] == ["lu test_tableau.py", "lu test_fond.py"],
+    dire(par_nom["Lire les tests"]["actions"] == ["Lit test_tableau.py", "Lit test_fond.py"],
          "et le chemin se déplie dans l'ordre où il a été parcouru")
 
     # Le premier rend son rapport ; le second travaille encore. C'est ce moment-là qu'on
@@ -257,7 +259,7 @@ def deux_agents_en_parallele_restent_distincts():
     restants = vus(w)
     dire([a["nom"] for a in restants] == ["Chiffrer la reprise"],
          f"celui qui a fini s'efface, celui qui travaille reste : {[a['nom'] for a in restants]}")
-    dire(restants[0]["fait"] == "lu agent.py", "et il continue d'être suivi")
+    dire(restants[0]["fait"] == "Lit agent.py", "et il continue d'être suivi")
 
     drainer(w, [retour("ag2", "Trois jours."), fin(2)])
     dire(vus(w) == [], "les deux finis, la pastille s'éteint pour de bon")

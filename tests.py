@@ -93,6 +93,8 @@ SUITES = [
      "sur quoi une conversation tourne EN CE MOMENT, lisible sans l'ouvrir", False),
     ("complexite", "test_complexite.py", "py",
      "l'effort choisi d'après la demande, et la décision rendue visible", False),
+    ("recit", "test_recit.py", "py",
+     "ce que Claude fait se lit en phrases entières, les mêmes en direct et en rouvrant", False),
     ("actions", "test_actions.py", "py", "ce que la page peut commander à l'agent", False),
     ("question", "test_question.py", "py", "les questions posées à voix haute, et leurs réponses", False),
     ("vocal", "test_vocal.py", "py",

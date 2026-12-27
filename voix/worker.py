@@ -45,6 +45,7 @@ except ImportError:                                   # SDK plus ancien
     RateLimitEvent = ()                               # `isinstance(x, ())` est toujours faux
 
 import config
+import recit
 
 log = logging.getLogger("voix.worker")
 
@@ -1310,7 +1311,7 @@ class Worker:
         }
         self._agents_publier()
 
-    def _agent_agir(self, parent: str, nom: str, cible: str) -> bool:
+    def _agent_agir(self, parent: str, nom: str, cible: str, dit: str = "") -> bool:
         """Une action remontee d'un delegue. Rend vrai quand elle lui a ete attribuee.
 
         Fausse pour tout le reste, y compris pour un petit-fils — un agent lance par un
@@ -1319,7 +1320,9 @@ class Worker:
         a = self._agents.get(parent)
         if a is None:
             return False
-        a["actions"].append(" ".join(
+        # La meme phrase que dans le flux : deux facons de nommer une action feraient croire a
+        # deux actions.
+        a["actions"].append(dit or " ".join(
             m for m in (VERBES.get(nom, nom), cible) if m).strip())
         del a["actions"][:-ACTIONS_GARDEES]
         a["combien"] += 1
@@ -1609,6 +1612,16 @@ class Worker:
                     "pour une seule demande, et la première ne lui apprend rien. Rendre la "
                     "parole n'a de sens que quand tu as quelque chose à dire, ou une décision "
                     "à me demander."
+                    "\n\n"
+                    # La page range les actions sous la derniere phrase ecrite : c'est le titre
+                    # de la tache. Mesure du 27 decembre 2026 : 57 % des groupes d'actions en
+                    # avaient une, et 56 commandes sur 450 n'avaient aucune description.
+                    "Ton travail est suivi en direct sur un téléphone. À chaque nouvelle étape "
+                    "du travail — pas à chaque commande — écris d'abord UNE phrase courte, en "
+                    "français, qui dit ce que tu vas faire et pourquoi : elle sert de titre aux "
+                    "actions qui suivent. Et donne à chaque commande une `description` en "
+                    "français, en mots simples, sans nom de fichier ni option à rallonge : "
+                    "c'est elle qui s'affiche, pas la commande."
     )
 
     def _sid_vivant(self) -> str | None:
@@ -2252,7 +2265,8 @@ class Worker:
                         # Le journal nourrit le bilan parle : « trente-trois actions » quand
                         # trente viennent d'un agent qu'on a deja annonce dit la meme chose
                         # deux fois, et noie les trois qui etaient les siennes.
-                        delegue = self._agent_agir(parent, block.name, entree[1])
+                        conte = recit.decrire(block.name, args)
+                        delegue = self._agent_agir(parent, block.name, entree[1], conte["dit"])
                         if not delegue:
                             self.journal.outils.append(entree)
                         # L'identifiant voyage jusqu'a la page : c'est lui qui permet de
@@ -2280,7 +2294,7 @@ class Worker:
                         if block.name in OUTILS_DELEGUES and not delegue:
                             self._agent_ouvrir(block.id, args, entree[1])
                         self._voir("outil", nom=block.name, cible=entree[1], args=args,
-                                   id=block.id, fond=en_fond, parent=parent)
+                                   id=block.id, fond=en_fond, parent=parent, **conte)
                         await self.events.put(("outil", entree))
                     elif isinstance(block, TextBlock) and block.text.strip():
                         self.journal.textes.append(block.text.strip())
