@@ -1049,7 +1049,14 @@ const html = page.replace(/^brancher\(\);$/m,
   + `window.scrollTo(0, 0);`)
   // La page servie par le tableau de bord porte une fleche de retour ; sans elle on mesurait
   // un en-tete que personne n'a sous les yeux.
-  .replace("<!--RETOUR-->", '<a id="retour" href="/">&#8592;</a>') + SONDE;
+  .replace("<!--RETOUR-->", '<a id="retour" href="/">&#8592;</a>')
+  // Ici on mesure ou les choses ARRIVENT, et en temps virtuel une animation n'avance pas. Le
+  // trajet se mesure en temps reel, dans test_mouvement_navigateur.py.
+  .replace("<head>", "<head><script>Element.prototype.animate = undefined;</script>") + SONDE;
+if (!html.includes("animate = undefined;</script>")) {
+  console.error("  ECHEC la page n'a plus de <head> ou couper les animations");
+  process.exit(1);
+}
 
 if (!html.includes("__l.forEach")) {
   console.error("  ECHEC l'injection n'a pas trouve l'appel de niveau superieur a brancher()");

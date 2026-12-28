@@ -1523,6 +1523,8 @@ PAGE = r"""<!doctype html>
      visible plutot que de parier sur sa hauteur. Declaree ici parce qu'une variable
      absente ne leve rien : elle rend la valeur initiale, et le decalage serait mort. */
   --bouton-bas:0px;
+  /* LA courbe de la page : elle part vite et se pose. Les scripts ont la meme (`COURBE`). */
+  --doux:.22s cubic-bezier(.22,1,.36,1);
   /* « ça attend ta relecture » : la note contre la barre quand une dictée est retenue.
      L'ambre plutôt que le rouge — rien n'est cassé, quelque chose demande un geste. */
   --retenu:#d8a657;
@@ -2349,8 +2351,7 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
   border:1px solid #303845;border-radius:24px;padding:14px 18px;font:inherit;
   font-size:14.5px;line-height:1.55;outline:none;resize:none;
   display:block;height:52px;max-height:55vh;overflow-y:hidden;
-  transition:height .12s ease-out,border-radius .12s ease-out,border-color .12s,
-             box-shadow .15s}
+  transition:border-radius .12s ease-out,border-color .12s,box-shadow .15s}
 /* Une seule ligne : la pastille arrondie du reste de l'interface. Plusieurs lignes : un coin
    plus sobre, sinon la boite ressemble a une gelule etiree. */
 #saisie.une-ligne{border-radius:999px}
@@ -2566,7 +2567,7 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
 /* Seules les lignes qui arrivent VRAIMENT en direct s'animent. Animer le rejeu d'historique
    lancerait cinq cents animations d'un coup, ce qui fait exactement l'effet inverse. */
 @keyframes pose{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-.ev.neuve{animation:pose .16s ease-out}
+.ev.neuve{animation:pose var(--doux)}
 /* L'heure : elle ne se lit pas, elle se retrouve. Elle s'efface donc jusqu'a ce qu'on
    la cherche — ou qu'on survole la ligne. */
 .t{color:#49515c;font-size:var(--t-mot);font-variant-numeric:tabular-nums;
@@ -3038,7 +3039,23 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 #maj-page[hidden]{display:none}
 
 #bas{position:fixed;bottom:calc(var(--barre) + 10px);right:16px;z-index:5;background:var(--carte);border:1px solid var(--bord);
-  color:var(--faible);border-radius:999px;padding:6px 14px;font-size:12px;cursor:pointer;display:none;font-family:inherit}
+  color:var(--faible);border-radius:999px;padding:6px 14px;font-size:12px;cursor:pointer;font-family:inherit;
+  opacity:0;visibility:hidden;transform:translateY(10px) scale(.94);
+  transition:opacity var(--doux),transform var(--doux),visibility 0s .22s,bottom var(--doux)}
+/* `visibility`, pas `display` : il s'efface en fondu, et sa taille se mesure meme cache. */
+#bas.vu{opacity:1;visibility:visible;transform:none;
+  transition:opacity var(--doux),transform var(--doux),visibility 0s,bottom var(--doux)}
+
+/* Un menu eclot depuis le bouton qui l'ouvre au lieu de surgir. */
+@keyframes eclore{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
+:is(#choix-prop,#choix-deploie,#choix-moteur,#choix-conv):not([hidden]){
+  animation:eclore var(--doux);transform-origin:top right}
+.bloc-action.neuve{animation:pose var(--doux)}
+@media (prefers-reduced-motion: reduce){
+  #bas,#bas.vu{transition:none}
+  :is(#choix-prop,#choix-deploie,#choix-moteur,#choix-conv):not([hidden]),
+  .ev.neuve,.bloc-action.neuve{animation:none}
+}
 
 /* ── Telephone ─────────────────────────────────────────────────────────────
    Regles mesurees, pas devinees : chaque bloc corrige un defaut constate en
@@ -3270,7 +3287,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   .lecture button { font-size: 13px; padding: 6px 14px; min-height: 34px; }
   /* Le geste le plus frequent sur une reponse, au pouce et souvent sans regarder. */
   .lecture button.ecouter { font-size: 14px; padding: 8px 16px; min-height: 40px; }
-  #bas { bottom: calc(var(--barre) + 8px); }
+  #bas { bottom: calc(var(--barre) + 8px); min-height: 40px; font-size: 13px; padding: 6px 16px; }
 
   /* --- Panneaux flottants -------------------------------------------------------- */
   #choix-moteur, #choix-conv {
@@ -3801,6 +3818,120 @@ for (const fam of GROUPES) {
 const flux = document.getElementById("flux");
 const barre = document.getElementById("filtres");
 let suivre = true, actions = 0, jetons = 0, quota = [];
+
+// --- le mouvement : rien ne se teleporte ---------------------------------------------------
+//
+// « Prefere les decalages smooth plutot qu'en teleportation » (28 decembre 2026). Chaque
+// changement se fait D'UN COUP dans la mise en page, puis l'ecart se rattrape a l'ecran : le
+// code qui mesure lit toujours la verite, et un mouvement interrompu repart d'ou il est VU.
+// « Reduire les animations » sur le telephone, onglet cache, vieux navigateur : tout redevient
+// instantane.
+const DUREE = 220, COURBE = "cubic-bezier(.22,1,.36,1)";
+const mouvements = new Map();   // element -> animation en cours
+function enDouceur() {
+  return typeof matchMedia === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches
+    && document.visibilityState !== "hidden" && typeof Element === "function"
+    && typeof Element.prototype.animate === "function";
+}
+function animer(el, images) {
+  const a = el.animate(images, { duration: DUREE, easing: COURBE });
+  mouvements.set(el, a);
+  a.onfinish = a.oncancel = () => { if (mouvements.get(el) === a) mouvements.delete(el); };
+}
+function arreterMouvement(el) {
+  const a = mouvements.get(el);
+  if (a) { mouvements.delete(el); a.cancel(); }
+}
+function finirMouvements() {
+  for (const el of [...mouvements.keys()]) arreterMouvement(el);
+  if (glisse) { arreterGlisse(); window.scrollTo(0, document.body.scrollHeight); }
+}
+// `changer` modifie l'element ; sa hauteur passe de ce qu'on voyait a ce qu'elle doit etre.
+// `marge` : la marge du dessous suit, pour que la somme des deux ne bouge jamais.
+function glisserHauteur(el, changer, marge = false) {
+  if (!el || !enDouceur()) { changer(); return; }
+  const boite = el.getBoundingClientRect(), h0 = boite.height;
+  const m0 = marge ? getComputedStyle(el).marginBottom : "";
+  arreterMouvement(el);
+  changer();
+  const h1 = el.getBoundingClientRect().height;
+  // Hors de l'ecran, personne ne le verrait : on ne paie pas la mise en page.
+  if (!h0 || !h1 || Math.abs(h1 - h0) < 2 || boite.bottom < 0 || boite.top > innerHeight) return;
+  const image = (h, m) => Object.assign({ height: h + "px", overflow: "clip",
+    boxSizing: "border-box", alignContent: "flex-start" }, marge ? { marginBottom: m } : {});
+  animer(el, [image(h0, m0), image(h1, marge ? getComputedStyle(el).marginBottom : "")]);
+}
+
+// Une pile posee sur la barre : ce qui arrive monte en fondu, ce qui etait la glisse a sa
+// nouvelle place. Un seul mecanisme pour toutes les notes, au lieu d'une transition chacune.
+const piles = new Map();        // pile -> places connues de ses enfants
+function glisserPile(pile) {
+  const places = piles.get(pile);
+  if (!places) return;
+  const doux = enDouceur();
+  // Le repere est le BAS de la pile : la barre d'adresse qui se replie n'est pas un mouvement.
+  const base = getComputedStyle(pile).position === "fixed" ? -pile.offsetHeight : pile.offsetTop;
+  for (const el of pile.children) {
+    if (!el.offsetHeight) { places.delete(el); arreterMouvement(el); continue; }
+    const y = base + el.offsetTop, avant = places.get(el);
+    places.set(el, y);
+    if (!doux || avant === y) continue;
+    if (avant === undefined) {
+      animer(el, [{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }]);
+      continue;
+    }
+    const la = mouvements.has(el) ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : 0;
+    arreterMouvement(el);
+    animer(el, [{ transform: `translateY(${avant + la - y}px)` }, { transform: "none" }]);
+  }
+}
+
+// Le bas de la page se rejoint en glissant. C'est une POURSUITE et pas un trajet : pendant
+// qu'une reponse s'ecrit le bas recule sans cesse, et un trajet recommence a chaque mot.
+// Un geste du doigt l'arrete net. Loin du bas, on arrive d'un coup — l'historique qui se
+// charge — sauf si on l'a demande (`voulu`) : alors on glisse sur le dernier ecran.
+let glisse = 0, glisseY = 0, glisseT = 0;
+const fondDePage = () => Math.max(0, document.documentElement.scrollHeight - innerHeight);
+function arreterGlisse() { if (glisse) cancelAnimationFrame(glisse); glisse = 0; }
+function allerEnBas(voulu = false) {
+  if (glisse) return;
+  // Une conversation qu'on recharge arrive en bas, elle ne defile pas devant nous.
+  const reste = enDouceur() && !enRejeu ? fondDePage() - scrollY : 0;
+  if (reste < 2 || (reste > innerHeight && !voulu)) {
+    window.scrollTo(0, document.body.scrollHeight);
+    return;
+  }
+  glisseY = Math.max(scrollY, fondDePage() - innerHeight);
+  glisseT = performance.now();
+  glisse = requestAnimationFrame(pasDeGlisse);
+}
+function pasDeGlisse(t) {
+  const fond = fondDePage(), dt = Math.min(50, Math.max(0, t - glisseT));
+  glisseT = t;
+  glisseY = Math.max(glisseY, fond - innerHeight);   // jamais plus d'un ecran de retard
+  glisseY += (fond - glisseY) * (1 - Math.exp(-dt / 75));
+  if (Math.abs(fond - glisseY) < 1) {
+    glisse = 0;
+    window.scrollTo(0, document.body.scrollHeight);
+    demanderMajSuivre();
+    return;
+  }
+  window.scrollTo(0, glisseY);
+  glisse = requestAnimationFrame(pasDeGlisse);
+}
+if (typeof addEventListener === "function") {
+  const reprendreLaMain = (ev) => {
+    if (!glisse || (ev.target && ev.target.closest && ev.target.closest("#saisie-barre, #pile-bas"))) return;
+    arreterGlisse(); demanderMajSuivre();
+  };
+  addEventListener("touchmove", reprendreLaMain, { passive: true });
+  addEventListener("wheel", reprendreLaMain, { passive: true });
+  addEventListener("keydown", (ev) => {
+    if (["PageUp", "PageDown", "Home", "ArrowUp"].includes(ev.key)) reprendreLaMain(ev);
+  });
+  // Onglet cache : plus aucune image n'est dessinee, la poursuite resterait en plan.
+  addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") finirMouvements(); });
+}
 // Ce que Claude FAIT, rangé par tâche (voir `poserAction`).
 const lesActions = new Map();      // identifiant de l'action -> son état et ses éléments
 const blocsDelegues = new Map();   // l'action qui a délégué -> le bloc de ce délégué
@@ -4605,7 +4736,7 @@ function majFondDetail() {
   // « suivre » est faux des le premier geste de defilement.
   if (typeof suivre !== "undefined" && suivre
       && typeof window !== "undefined" && window.scrollTo) {
-    window.scrollTo(0, document.body.scrollHeight);
+    allerEnBas();
   }
 }
 
@@ -4831,7 +4962,7 @@ function planifierMd(ligne) {
     }
     __mdEnAttente.clear();
     if (typeof suivre !== "undefined" && suivre && typeof window !== "undefined") {
-      window.scrollTo(0, document.body.scrollHeight);
+      allerEnBas();
     }
   };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(faire);
@@ -4906,7 +5037,7 @@ function ouvrirBloc(e) {
     classes: "ev g-outil bloc" + (e.passe ? " passe" : "") + (e.parent ? " delegue" : "")
              + (enRejeu || e.passe ? "" : " neuve"),
   };
-  tete.onclick = () => { bloc.deplie = !bloc.deplie; majBloc(bloc); };
+  tete.onclick = () => glisserHauteur(bloc.el, () => { bloc.deplie = !bloc.deplie; majBloc(bloc); });
   if (parent) { parent.delegue = bloc; parent.el.appendChild(el); }
   else flux.appendChild(el);
   return bloc;
@@ -4919,7 +5050,7 @@ function cloreBloc() {
   b.clos = true;
   // Quelqu'un lit le détail d'une action : on ne lui referme pas la page sous les yeux.
   if (b.actions.some(a => a.ouvert)) b.deplie = true;
-  majBloc(b);
+  if (enRejeu) majBloc(b); else glisserHauteur(b.el, () => majBloc(b));
 }
 
 // Un délégué qui a rendu son rapport se replie comme une tâche finie. En fond, son résultat
@@ -4972,7 +5103,9 @@ function poserAction(e) {
     debut: !e.passe && typeof e.t === "number" ? e.t : null, fin: null,
   };
   a.el = document.createElement("div");
-  a.el.className = "bloc-action";
+  a.el.className = "bloc-action" + (enRejeu || e.passe ? "" : " neuve");
+  // Une seule entree : sans ça, chaque depliage de la tache la rejouerait.
+  a.el.onanimationend = () => a.el.classList.remove("neuve");
   a.bouton = document.createElement("button");
   a.bouton.type = "button";
   a.bouton.setAttribute("aria-expanded", "false");
@@ -4993,7 +5126,7 @@ function poserAction(e) {
   a.detail = document.createElement("div");
   a.detail.className = "bloc-detail";
   a.detail.hidden = true;
-  a.bouton.onclick = () => { a.ouvert = !a.ouvert; majDetail(a); };
+  a.bouton.onclick = () => glisserHauteur(a.el, () => { a.ouvert = !a.ouvert; majDetail(a); });
   a.el.append(a.bouton, a.detail);
   bloc.lignes.appendChild(a.el);
   bloc.actions.push(a);
@@ -5155,12 +5288,12 @@ function ajouter(e) {
     if (!e.parent) { clearTimeout(echeances.pensee); resoudre("pensee", "ok"); }
     poserAction(e);
     majCompteurs();
-    if (suivre) window.scrollTo(0, document.body.scrollHeight);
+    if (suivre) allerEnBas();
     return;
   }
   if (e.genre === "resultat" && e.id && lesActions.has(e.id)) {
     poserResultat(e);
-    if (suivre) window.scrollTo(0, document.body.scrollHeight);
+    if (suivre) allerEnBas();
     return;
   }
   // Un résultat vide sert à clore l'indicateur de son outil, pas à remplir le flux d'une
@@ -5371,7 +5504,7 @@ function ajouter(e) {
   }
   if (e.genre === "tour" && e.jetons) jetons += e.jetons;
   majCompteurs();
-  if (suivre) window.scrollTo(0, document.body.scrollHeight);
+  if (suivre) allerEnBas(!e.passe);
 }
 
 // L'etat du micro appartient au serveur : le bouton demande, il n'agit pas. Sinon la page
@@ -6387,6 +6520,10 @@ const btnBas = document.getElementById("bas");
 const zoneFlux = document.querySelector("main");
 
 function ajusterHauteur() {
+  glisserHauteur(champ, tenirHauteur);
+  reserverPlace();
+}
+function tenirHauteur() {
   // « auto » d'abord : sans ça scrollHeight reste bloqué sur la hauteur précédente et le
   // champ ne redescend jamais quand on efface.
   champ.style.height = "auto";
@@ -6400,16 +6537,17 @@ function ajusterHauteur() {
   // permanence affichait une gouttiere des la deuxieme ligne, pour rien.
   champ.style.overflowY = voulue >= plafond ? "auto" : "hidden";
   champ.classList.toggle("une-ligne", voulue <= HAUTEUR_MINI + 2);
-  reserverPlace();
 }
 
 // La barre est en position fixe : si elle grandit sans que le flux recule, elle recouvre les
 // dernières lignes — précisément celles qu'on veut voir en dictant.
 function reserverPlace() {
-  const h = barreSaisie.offsetHeight || 58;
+  // La hauteur ou la barre ARRIVE, pas celle ou elle passe : le champ grandit en glissant.
+  const enRoute = mouvements.has(champ) ? parseFloat(champ.style.height) - champ.offsetHeight : 0;
+  const h = (barreSaisie.offsetHeight || 58) + Math.round(enRoute || 0);
   if (zoneFlux) zoneFlux.style.paddingBottom = (h + 60) + "px";
   if (btnBas) btnBas.style.bottom = (h + 14) + "px";
-  if (suivre) window.scrollTo(0, document.body.scrollHeight);
+  if (suivre) allerEnBas();
 }
 
 // --- l'historique des messages, aux flèches ---------------------------------------------
@@ -6739,7 +6877,7 @@ composer.onsubmit = (ev, suite) => {
   majEnvoyer();
   ajusterHauteur();
   suivre = true;
-  window.scrollTo(0, document.body.scrollHeight);
+  allerEnBas(true);
 };
 
 // « maintenant » force l'ancien comportement : le texte entre DANS le tour qui travaille.
@@ -10940,8 +11078,10 @@ let __replie = false, enLecture = false, __pleine = 0, __marge = 0;
 // Au dixième de pixel : `offsetHeight` arrondit, et l'arrondi se voyait — un pixel de saut.
 const hautEntete = () => __entete.getBoundingClientRect().height || 0;
 function poserEntete() {
+  if (__entete) glisserHauteur(__entete, plierEntete, true);
+}
+function plierEntete() {
   const lit = __replie && !suivre;
-  if (!__entete) return;
   if (__replie && !__entete.classList.contains("compact")) __pleine = hautEntete();
   __entete.classList.toggle("compact", __replie);
   __entete.classList.toggle("relit", lit);
@@ -10986,15 +11126,41 @@ function majSuivre() {
   // 60 px de tolerance : a un demi-pouce du bas, on est en bas. Sans cette marge, un pixel
   // de sous-pixel ou une barre d'adresse qui se retracte suffirait a faire clignoter le
   // bouton. Et un document plus court que la fenetre est toujours « en bas ».
-  const loin = total > hauteur && hauteur + position < total - 60;
+  // Pendant qu'on y va, on y est : la poursuite passe par des endroits « loin du bas ».
+  const loin = !glisse && total > hauteur && hauteur + position < total - 60;
   suivre = !loin;
   if (enLecture !== (__replie && !suivre)) poserEntete();
   majTache();
-  bouton.style.display = loin ? "block" : "none";
-  // Mesure APRES l'affichage : un element en display:none a une hauteur nulle, et la
-  // pile serait remontee de zero — c'est-a-dire pas du tout.
+  bouton.classList.toggle("vu", loin);
+  placerPile();
+}
+
+// La pile de notes ne se leve que si une note PASSE sous le bouton. Elle montait a chaque
+// fois : la pastille « envoyé », a gauche et loin de lui, sautait de quarante pixels des
+// qu'on remontait le fil.
+function doitMonter(gaucheBouton, hautBouton, notes) {
+  return notes.some(n => n.droite > gaucheBouton - 8 && n.bas < hautBouton);
+}
+function placerPile() {
+  const pile = document.getElementById("pile-barre"), bouton = document.getElementById("bas");
+  if (!pile || !bouton) return;
+  const notes = [...pile.children].filter(n => n.offsetHeight).map(n => ({
+    droite: n.getBoundingClientRect().right,
+    bas: pile.offsetHeight - n.offsetTop - n.offsetHeight }));
+  const monte = bouton.classList.contains("vu")
+    && doitMonter(bouton.offsetLeft, (bouton.offsetHeight || 0) + 8, notes);
   document.documentElement.style.setProperty("--bouton-bas",
-    loin ? ((bouton.offsetHeight || 0) + 8) + "px" : "0px");
+    monte ? ((bouton.offsetHeight || 0) + 12) + "px" : "0px");
+  glisserPile(pile);
+}
+if (typeof ResizeObserver === "function") {
+  for (const [id, placer] of [["pile-barre", placerPile], ["pile-bas", null]]) {
+    const pile = document.getElementById(id);
+    if (!pile) continue;
+    piles.set(pile, new Map());
+    const veille = new ResizeObserver(placer || (() => glisserPile(pile)));
+    for (const el of pile.children) veille.observe(el);
+  }
 }
 
 // Groupe les rafales : le rejeu ajoute deux cents lignes d'affilee, et recalculer a chaque
@@ -11029,7 +11195,7 @@ zoneCogite.onclick = () => { if (!suivre) { tacheDepliee = !tacheDepliee; majTac
 
 document.getElementById("bas").onclick = () => {
   suivre = true;
-  window.scrollTo(0, document.body.scrollHeight);
+  allerEnBas(true);
   demanderMajSuivre();
 };
 </script></body></html>

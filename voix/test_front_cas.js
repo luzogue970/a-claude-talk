@@ -2178,40 +2178,40 @@ const btnSuivre = document.getElementById('bas');
 // Un document qui tient dans la fenetre : il n y a pas de bas a rejoindre.
 document.body.scrollHeight = 500; window.scrollY = 0; window.innerHeight = 800;
 majSuivre();
-dire(btnSuivre.style.display === 'none', 'page courte : aucun bouton, il n y a nulle part ou aller');
+dire(!btnSuivre.classList.contains('vu'), 'page courte : aucun bouton, il n y a nulle part ou aller');
 
 // Une longue conversation s ouvre. L historique arrive par paquets, le document gagne des
 // milliers de pixels — et AUCUN evenement « scroll » n est emis, puisque personne n a touche
 // l ecran. C est precisement le cas ou le bouton manquait.
 document.body.scrollHeight = 12000;
 majSuivre();
-dire(btnSuivre.style.display === 'block',
+dire(btnSuivre.classList.contains('vu'),
      'la page grandit sous nos pieds : le bouton apparait sans qu on ait fait defiler');
 dire(suivre === false, 'et le suivi automatique se coupe : on n est plus en bas');
 
 // On le touche : retour en bas, bouton range.
 window.scrollTo(0, 12000 - 800);
 majSuivre();
-dire(btnSuivre.style.display === 'none' && suivre === true,
+dire(!btnSuivre.classList.contains('vu') && suivre === true,
      'revenu en bas, le bouton disparait et le suivi reprend');
 
 // La tolerance : a quelques pixels du bas, on EST en bas. Sans elle, une barre d adresse qui
 // se retracte suffirait a faire clignoter le bouton.
 window.scrollTo(0, 12000 - 800 - 30);
 majSuivre();
-dire(btnSuivre.style.display === 'none', 'a trente pixels du bas, on est encore en bas');
+dire(!btnSuivre.classList.contains('vu'), 'a trente pixels du bas, on est encore en bas');
 window.scrollTo(0, 12000 - 800 - 300);
 majSuivre();
-dire(btnSuivre.style.display === 'block', 'a trois cents, non');
+dire(btnSuivre.classList.contains('vu'), 'a trois cents, non');
 
-// La hauteur du bouton est mesuree UNE FOIS VISIBLE, et rendue a la pile de notes : un
-// element cache mesure zero, et la pile serait remontee de rien.
-dire(document.documentElement.style.getPropertyValue('--bouton-bas') !== '0px',
-     'affiche, il reserve sa place au-dessus de la barre');
-window.scrollTo(0, 12000 - 800);
-majSuivre();
-dire(document.documentElement.style.getPropertyValue('--bouton-bas') === '0px',
-     'range, il la rend');
+// Il ne pousse que ce qu il recouvrirait : la pastille de gauche sautait de 40 px pour rien.
+dire(doitMonter(280, 48, [{ droite: 170, bas: 0 }]) === false,
+     'une petite pastille a gauche ne bouge pas quand « suivre » arrive');
+dire(doitMonter(280, 48, [{ droite: 374, bas: 0 }]) === true,
+     'une note qui traverse l ecran lui laisse la place');
+dire(doitMonter(280, 48, [{ droite: 374, bas: 60 }, { droite: 170, bas: 0 }]) === false,
+     'une note large mais plus haute que lui n est pas genee');
+dire(doitMonter(280, 48, []) === false, 'aucune note, rien a pousser');
 
 // Remise en etat pour les blocs suivants.
 document.body.scrollHeight = 0; window.scrollTo(0, 0); majSuivre();

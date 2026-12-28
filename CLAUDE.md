@@ -311,6 +311,22 @@ s'appellent « Bash », et 78 % des lignes étaient coupées à 390 px, dont 23 
   (`header.relit`), et la tâche en cours n'est qu'une pastille ; un appui la déplie. La place
   rendue reste en marge sous l'en-tête (`poserEntete`), sinon le texte saute sous le doigt.
 
+## Rien ne se téléporte : ce qui se déplace glisse
+
+« Le bouton suivre fait tout se décaler de manière brute » (28 décembre 2026) : 36 px en une
+image, y compris pour la pastille de gauche qu'il ne touchait pas.
+
+- **On change la mise en page d'un coup, puis on rattrape l'écart à l'écran.** Le code qui
+  mesure lit donc toujours la vérité. `glisserHauteur(el, changer)` pour ce qui se déplie,
+  `glisserPile` pour les notes au-dessus de la barre (automatique), `allerEnBas()` pour le fil :
+  **jamais de `scrollTo` vers le bas ailleurs**. Une seule courbe, `--doux` et `COURBE`.
+- **Le meilleur décalage est celui qui n'a pas lieu** : une note ne monte que si le bouton la
+  recouvrirait (`doitMonter`).
+- **Le doigt l'emporte** : un geste arrête la poursuite du bas, net.
+- **L'historique rejoué, l'onglet caché et « réduire les animations » sont immédiats.**
+- `test_mouvement_navigateur.py` mesure le trajet image par image ; `test_rendu.js`, en temps
+  virtuel, coupe les animations et ne mesure que l'arrivée.
+
 ## `/etat.json` date le TOUR, et c'est autre chose que l'âge de la session
 
 Le 20 novembre 2026, le tableau de bord affichait « travaille · 26 h » sur un tour

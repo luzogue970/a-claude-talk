@@ -128,6 +128,8 @@ SUITES = [
      "la barre d'écoute glisse avec le son, sans à-coups, dans un vrai navigateur", False),
     ("entete-navigateur", "test_entete_navigateur.py", "py",
      "remonter le fil : l'en-tête tient en une ligne, sans que le texte saute", False),
+    ("mouvement-navigateur", "test_mouvement_navigateur.py", "py",
+     "rien ne se téléporte : bouton, notes, fil, en-tête et tâches glissent, image par image", False),
     ("maj-navigateur", "test_maj_navigateur.py", "py",
      "dans Chrome : je mets à jour, je vois chaque étape, et la page revient à jour", False),
     ("micro-navigateur", "test_micro_navigateur.py", "py",
