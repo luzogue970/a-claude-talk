@@ -2194,12 +2194,19 @@ body{overflow-x:hidden;padding-bottom:calc(var(--barre) + 30px)}
   touch-action:none;display:flex;align-items:center}
 #lecture-jauge::before{content:"";position:absolute;left:0;right:0;height:5px;
   border-radius:3px;background:#ffffff1c}
-#lecture-jauge i{position:absolute;left:0;height:5px;width:0;border-radius:3px;
-  background:var(--accent)}
-#lecture-jauge b{position:absolute;left:0;width:13px;height:13px;border-radius:50%;
-  background:var(--accent);margin-left:-6.5px;box-shadow:0 0 0 3px #4fc3d42e;
+/* Le trait et la poignee ont la largeur du rail et GLISSENT (`transform`) : une largeur ou un
+   `left` s'arrondissent au pixel, et sur une longue reponse la barre avancait cran par cran. */
+#lecture-jauge i{position:absolute;left:0;right:0;height:5px;border-radius:3px;overflow:hidden}
+#lecture-jauge u{position:absolute;top:0;bottom:0;left:-100%;width:100%;
+  background:var(--accent);will-change:transform}
+#lecture-jauge b{position:absolute;left:0;width:100%;height:13px;pointer-events:none;
+  will-change:transform}
+#lecture-jauge b::before{content:"";position:absolute;left:-6.5px;width:13px;height:13px;
+  border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px #4fc3d42e;
   transition:transform .12s ease-out}
-#lecture-jauge.tire b{transform:scale(1.4)}
+#lecture-jauge.tire b::before{transform:scale(1.4)}
+/* La voix du navigateur ne se compte qu'en phrases : on glisse d'une phrase a l'autre. */
+#lecture-jauge.phrases:not(.tire) :is(u,b){transition:transform .4s ease-out}
 #lecture-jauge:focus-visible{outline:2px solid var(--toi);outline-offset:4px;border-radius:5px}
 /* Ou l'on en est, en clair. C'est ce qui dit ce que les fleches font : des secondes quand
    la duree est connue, des phrases quand elle ne l'est pas. */
@@ -3409,7 +3416,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
          comme au lecteur d'écran, ce rail n'existe pas. Les flèches s'y déplacent. -->
     <div id="lecture-piste">
       <div id="lecture-jauge" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"
-           aria-valuenow="0" aria-label="position dans la lecture"><i></i><b></b></div>
+           aria-valuenow="0" aria-label="position dans la lecture"><i><u></u></i><b></b></div>
       <span id="lecture-temps"></span>
     </div>
     <div id="lecture-cmds">
@@ -8387,20 +8394,65 @@ function mmss(secondes) {
 // Peindre le rail, sans rien commander. Separe du reste pour une raison precise : pendant
 // qu'un doigt glisse, on veut voir la cible AVANT d'y aller — c'est ce qui fait la
 // difference entre viser et tatonner.
-function peindreRail(part, dit) {
+function peindreRail(part, dit, glisse) {
   const jauge = document.getElementById("lecture-jauge");
   if (!jauge) return;
   const cent = Math.min(100, Math.max(0, part * 100));
-  const trait = jauge.querySelector && jauge.querySelector("i");
-  if (trait && trait.style) trait.style.width = cent.toFixed(1) + "%";
-  const poignee = jauge.querySelector && jauge.querySelector("b");
-  if (poignee && poignee.style) poignee.style.left = cent.toFixed(1) + "%";
+  if (!glisse) figerRail();
+  for (const quoi of ["u", "b"]) {
+    const n = jauge.querySelector && jauge.querySelector(quoi);
+    if (n && n.style) n.style.transform = "translateX(" + cent.toFixed(3) + "%)";
+  }
   if (jauge.setAttribute) jauge.setAttribute("aria-valuenow", String(Math.round(cent)));
   const temps = document.getElementById("lecture-temps");
   if (temps) temps.innerHTML = dit;
   if (jauge.setAttribute && dit) {
     jauge.setAttribute("aria-valuetext", String(dit).replace(/<[^>]*>/g, ""));
   }
+}
+
+// --- le rail avance entre deux nouvelles du son --------------------------------------------
+// `timeupdate` ne parle que quatre fois par seconde : repeindre la barre a ce moment-la, c'est
+// la voir sauter. Le navigateur la fait donc glisser seul sur toute la duree du son, et chaque
+// nouvelle ne sert plus qu'a corriger sa VITESSE — la recaler d'un coup referait le saut.
+let railGlisse = [], railDuree = 0;
+
+function figerRail() {
+  for (const a of railGlisse) { try { a.cancel(); } catch (_) {} }
+  railGlisse = [];
+}
+
+// Rend vrai si la barre glisse ; faux si elle doit rester posee la ou en est le son.
+function glisserRail() {
+  if (!lectureParAzure || !lecteur || lecteur.paused || lecteur.ended
+      || lecteur.readyState < 3) return false;      // le son attend le reseau : la barre aussi
+  const duree = Number(lecteur.duration), ou = Number(lecteur.currentTime);
+  if (!isFinite(duree) || duree <= 0 || !isFinite(ou)) return false;
+  const vitesse = lecteur.playbackRate || 1;
+  if (!railGlisse.length || railDuree !== duree
+      || railGlisse.some(a => a.playState !== "running")) {
+    figerRail();
+    const jauge = document.getElementById("lecture-jauge");
+    const noeuds = ["u", "b"].map(q => jauge && jauge.querySelector(q));
+    if (!noeuds.every(n => n && n.animate)) return false;
+    railDuree = duree;
+    railGlisse = noeuds.map(n => n.animate(
+      [{ transform: "translateX(0%)" }, { transform: "translateX(100%)" }],
+      { duration: duree * 1000, fill: "both" }));
+    for (const a of railGlisse) { a.currentTime = ou * 1000; a.playbackRate = vitesse; }
+    return true;
+  }
+  const ecart = railGlisse[0].currentTime / 1000 - ou;
+  for (const a of railGlisse) {
+    if (Math.abs(ecart) > 0.4 * Math.max(1, vitesse)) {   // on s'est deplace dans la reponse
+      a.currentTime = ou * 1000;
+      a.playbackRate = vitesse;
+    } else {
+      a.updatePlaybackRate(Math.max(0.3 * vitesse,
+        Math.abs(ecart) < 0.04 ? vitesse : vitesse - ecart));
+    }
+  }
+  return true;
 }
 
 // Ou en est la lecture, dans l'unite que cette voix-la sait donner.
@@ -8427,7 +8479,9 @@ function majJaugeLecture() {
   // ramenait la poignee sous le doigt a la position REELLE, et viser devenait impossible.
   if (railTire) return;
   const { part, dit } = ouEnEstLaLecture();
-  peindreRail(part, dit);
+  const jauge = document.getElementById("lecture-jauge");
+  if (jauge && jauge.classList) jauge.classList.toggle("phrases", !lectureParAzure);
+  peindreRail(part, dit, glisserRail());
 }
 
 // --- se deplacer dans la reponse ---------------------------------------------------------
@@ -8546,6 +8600,9 @@ function reprendreDepuisBandeau() {
     // son, et Safari ne le repete pas si rien ne change.
     lecteur.onloadedmetadata = majJaugeLecture;
     lecteur.ondurationchange = majJaugeLecture;
+    // Le son qui attend le reseau, repart, ou change de vitesse : la barre suit aussitot.
+    lecteur.onwaiting = lecteur.onplaying = lecteur.onpause = majJaugeLecture;
+    lecteur.onseeked = lecteur.onratechange = majJaugeLecture;
   }
 
   // Le rail : on y tape, on y glisse, et les fleches du clavier l'actionnent aussi.

@@ -124,6 +124,8 @@ SUITES = [
     ("front", "test_front.js", "node", "interface, sans navigateur : dictée, filtres, indicateurs", False),
     ("micro-retour", "test_micro_retour.py", "py",
      "le micro après un aller-retour : la page raconte, l'agent écrit, rien ne devient un ordre", False),
+    ("rail-navigateur", "test_rail_navigateur.py", "py",
+     "la barre d'écoute glisse avec le son, sans à-coups, dans un vrai navigateur", False),
     ("micro-navigateur", "test_micro_navigateur.py", "py",
      "dans Chrome : je dicte, je quitte, je reviens, je redicte — et le PC reçoit tout", False),
     ("rendu", "test_rendu.js", "node", "mise en page réelle, mesurée dans Chrome", True),

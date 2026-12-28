@@ -4104,12 +4104,13 @@ async function testerBandeauLecture() {
 
   lecteur.currentTime = 5;
   if (lecteur.ontimeupdate) lecteur.ontimeupdate();
-  const trait = jauge.querySelector('i');
+  const trait = jauge.querySelector('u');
+  const ou = n => parseFloat(String(n.style.transform).replace('translateX(', ''));
   const poignee = jauge.querySelector('b');
   const temps = document.getElementById('lecture-temps');
-  dire(!jauge.hidden && parseFloat(trait.style.width) > 40 && parseFloat(trait.style.width) < 45,
-       'la jauge dit ou on en est : ' + trait.style.width);
-  dire(parseFloat(poignee.style.left) === parseFloat(trait.style.width),
+  dire(!jauge.hidden && ou(trait) > 40 && ou(trait) < 45,
+       'la jauge dit ou on en est : ' + trait.style.transform);
+  dire(ou(poignee) === ou(trait),
        'et la poignee est posee dessus, la ou le doigt doit la trouver');
   // Un pourcentage ne dit rien : « il reste combien » est la question qu on se pose quand on
   // ecoute, et c est aussi elle qui dit ce que les fleches vont faire.
@@ -4173,8 +4174,8 @@ async function testerBandeauLecture() {
   jauge._declenche('pointerdown', { clientX: 20, pointerId: 1, preventDefault() {} });
   lecteur.currentTime = 11;
   if (lecteur.ontimeupdate) lecteur.ontimeupdate();
-  dire(parseFloat(trait.style.width) < 20,
-       'pendant la glissade, la lecture ne repeint pas le rail : ' + trait.style.width);
+  dire(ou(trait) < 20,
+       'pendant la glissade, la lecture ne repeint pas le rail : ' + trait.style.transform);
   jauge._declenche('pointerup', { clientX: 20, pointerId: 1 });
 
   // Au clavier aussi : sans `role=slider` ni fleches, ce rail n existe pas pour qui ne
