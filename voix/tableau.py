@@ -1825,16 +1825,25 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
   margin-bottom:calc(8px + var(--bouton-bas, 0px));
   display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
 #pile-barre > *{pointer-events:auto;max-width:100%}
-#cogitation{display:flex;gap:8px;align-items:center;background:var(--carte);
-  border:1px solid var(--bord);border-radius:999px;padding:5px 13px 5px 10px;
-  font-size:12.5px;color:var(--pensee)}
+/* L'etat a gauche et la fleche a droite tiennent sur UNE ligne, contre la barre : trois
+   pastilles de trois styles, en escalier, couvraient trois lignes de conversation. L'etat est
+   toujours le dernier (`order`), une erreur s'empile au-dessus, et aucune des deux ne va
+   jusqu'a la fleche (52 px). */
+#cogitation,#note-barre{display:flex;gap:8px;align-items:center;min-height:36px;
+  background:var(--carte);border:1px solid var(--bord);font-size:13px;line-height:1.35}
+#cogitation{order:1;border-radius:18px;padding:5px 14px 5px 11px;color:var(--pensee)}
+#pile-barre > :is(#cogitation,#note-barre){max-width:calc(100% - 52px)}
 #cogitation[hidden]{display:none}
+/* Une seule pastille a gauche a la fois : une note passagere (« relis, puis envoie ») prend la
+   place de l'etat le temps qu'elle vit, au lieu de s'empiler dessus. Une erreur, elle, reste
+   a l'ecran : elle ne doit pas cacher l'etat pour autant. */
+#pile-barre:has(#note-barre:not([hidden],.collante)) #cogitation{display:none}
 /* La tache en cours, sous la mesure, quand on a remonte le fil ET qu'on touche la pastille.
    Affichee d'office, elle couvrait trois lignes de ce qu'on etait remonte lire. Une phrase se
    lit en entier : elle passe a la ligne, elle ne se coupe pas. */
 #cogitation.touchable{position:relative;cursor:pointer}
 #cogitation.touchable::before{content:"";position:absolute;inset:-7px 0}
-#cogitation:has(#cogite-tache:not([hidden])){flex-wrap:wrap;border-radius:14px}
+#cogitation:has(#cogite-tache:not([hidden])){flex-wrap:wrap;padding-block:8px}
 #cogite-tache{flex:1 0 100%;min-width:0;font-size:13px;line-height:1.4;color:#aeb8c4}
 #cogite-tache[hidden]{display:none}
 #cogite-tache b{display:block;font-weight:600;color:var(--texte)}
@@ -2028,10 +2037,7 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #majb-actions button.premier{border-color:var(--voix);color:var(--voix)}
 #majb-actions button[disabled]{opacity:.55;cursor:default}
 
-#note-barre{align-self:flex-end;
-  display:flex;gap:7px;align-items:center;background:var(--carte);
-  border:1px solid var(--retenu);border-radius:999px;padding:5px 13px;
-  font-size:12.5px;color:var(--retenu);
+#note-barre{border-radius:18px;padding:5px 14px;color:var(--retenu);
   opacity:0;transition:opacity .25s ease;pointer-events:none}
 #note-barre.montre{opacity:1}
 #note-barre[hidden]{display:none}
@@ -2086,10 +2092,10 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #cogite-mesure{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;
   color:var(--texte)}
 #cogite-mesure.attente{color:var(--faible)}
-#cogite-mesure.recu{color:var(--voix)}
+#cogite-mesure.recu{color:var(--texte)}
 #mot{font-weight:400;letter-spacing:.01em;font-size:10.5px;color:#5a636e;opacity:.75;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-@media (max-width: 420px){ #mot{display:none} }
+@media (max-width: 420px){ #mot,.points{display:none} }
 .points i{font-style:normal;animation:clignote 1.4s ease-in-out infinite}
 .points i:nth-child(2){animation-delay:.18s}
 .points i:nth-child(3){animation-delay:.36s}
@@ -3038,13 +3044,16 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 #maj-page:hover{background:#241d12}
 #maj-page[hidden]{display:none}
 
-#bas{position:fixed;bottom:calc(var(--barre) + 10px);right:16px;z-index:5;background:var(--carte);border:1px solid var(--bord);
-  color:var(--faible);border-radius:999px;padding:6px 14px;font-size:12px;cursor:pointer;font-family:inherit;
+#bas{position:absolute;bottom:100%;margin-bottom:8px;right:16px;z-index:5;background:var(--carte);border:1px solid var(--bord);
+  color:var(--texte);border-radius:50%;width:36px;height:36px;padding:0;display:grid;place-items:center;cursor:pointer;
   opacity:0;visibility:hidden;transform:translateY(10px) scale(.94);
-  transition:opacity var(--doux),transform var(--doux),visibility 0s .22s,bottom var(--doux)}
+  transition:opacity var(--doux),transform var(--doux),visibility 0s .22s}
+#bas::before{content:"";position:absolute;inset:-7px}   /* la cible du pouce : 48 px */
+#bas svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round}
 /* `visibility`, pas `display` : il s'efface en fondu, et sa taille se mesure meme cache. */
 #bas.vu{opacity:1;visibility:visible;transform:none;
-  transition:opacity var(--doux),transform var(--doux),visibility 0s,bottom var(--doux)}
+  transition:opacity var(--doux),transform var(--doux),visibility 0s}
 
 /* Un menu eclot depuis le bouton qui l'ouvre au lieu de surgir. */
 @keyframes eclore{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
@@ -3277,7 +3286,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #composer { gap: 8px 7px; }
 
   #pile-barre { left: 12px; right: 12px; }
-  #cogitation, #note-barre, #en-attente { font-size: 12px; max-width: 100%; }
+  #en-attente { font-size: 12px; max-width: 100%; }
   #liaison { font-size: 12.5px; }
   #l-actions button { padding: 12px 16px; font-size: 13px; }
   /* 10,5 px et 1 px de marge interne : lisible a la souris, invisible et intouchable au
@@ -3287,7 +3296,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   .lecture button { font-size: 13px; padding: 6px 14px; min-height: 34px; }
   /* Le geste le plus frequent sur une reponse, au pouce et souvent sans regarder. */
   .lecture button.ecouter { font-size: 14px; padding: 8px 16px; min-height: 40px; }
-  #bas { bottom: calc(var(--barre) + 8px); min-height: 40px; font-size: 13px; padding: 6px 16px; }
+  #bas { right: 12px; }
 
   /* --- Panneaux flottants -------------------------------------------------------- */
   #choix-moteur, #choix-conv {
@@ -3458,7 +3467,6 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      tout le temps, puisqu'on vit en bas, sur le dernier message. Ici il est la ou le
      regard est deja quand on arrive au plus recent. -->
 <div id="fond-detail" hidden></div>
-<button id="bas">↓ suivre</button>
 <!-- Pendant une lecture, c'est la seule chose qu'on cherche. Le bandeau se pose AU-DESSUS
      de la barre de saisie et couvre le flux : couvrir du texte est le prix, et il est
      volontairement payé — on ne lit pas la conversation pendant qu'on l'écoute. -->
@@ -3545,7 +3553,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
          se passait. Ils avaient l'apparence d'une information — on les lisait comme un état
          — et c'est pire que rien : on croit savoir. Ce qui compte tient désormais la
          première place, et c'est mesuré : le message est-il ARRIVÉ chez Claude, depuis
-         combien de temps travaille-t-il, et combien de jetons ça consomme. Le mot reste,
+         combien de temps travaille-t-il. Le mot reste,
          minuscule et en retrait, parce qu'il fait une jolie preuve de vie animée — mais il
          ne prétend plus rien dire. -->
     <!-- L'etat de la liaison quand elle va mal. Il etait dit dans le PLACEHOLDER du champ
@@ -3579,6 +3587,8 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
     <div id="note-barre" hidden></div>
     <div id="jointes" hidden></div>
   </div>
+  <button id="bas" type="button" aria-label="revenir en bas et suivre" title="revenir en bas et suivre"><svg
+  viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
   <form id="composer" autocomplete="off">
     <!-- Le champ D'ABORD, parce qu'il se dessine en premier : il occupe seul la premiere
          ligne de la barre. Le placer apres les boutons et le remonter en CSS aurait donne
@@ -3817,7 +3827,7 @@ for (const fam of GROUPES) {
 }
 const flux = document.getElementById("flux");
 const barre = document.getElementById("filtres");
-let suivre = true, actions = 0, jetons = 0, quota = [];
+let suivre = true, quota = [];
 
 // --- le mouvement : rien ne se teleporte ---------------------------------------------------
 //
@@ -4098,13 +4108,11 @@ function majCompteurs() {
          + `<b>${f.pct.toFixed(0)} %</b>`
          + (reste ? `<i>${ech(reste)}</i>` : "") + `</span>`;
   }).join("");
-  const gauche = `${actions} action${actions > 1 ? "s" : ""}`
-    + (jetons ? ` · ${fmtJetons(jetons)} jetons` : "");
   // Tant qu'aucune lecture n'est arrivee, on le DIT : une en-tete vide laissait croire a une
   // panne alors que la premiere lecture etait simplement en cours.
   const attente = quota.length ? "" : `<span class="q vide">quota…</span>`;
   document.getElementById("compteurs").innerHTML =
-    `<span>${gauche}</span>${pastilles}${attente}`;
+    pastilles + attente;
 }
 
 // Le decompte avance seul, une fois par minute : c'est la granularite affichee, donc rien de
@@ -5133,7 +5141,7 @@ function poserAction(e) {
   const cle = cleDeSuivi(e);
   if (cle) marquer(cle, a.pip);
   lesActions.set(id, a);
-  if (!e.passe) { actions++; if (!e.parent) actionsTour++; }
+  if (!e.passe && !e.parent) actionsTour++;
   // Un délégué travaille à côté : ce que Claude écrit au même moment ne se coupe pas en deux.
   if (!e.parent) dernier = bloc.el;
   majBloc(bloc);
@@ -5498,11 +5506,8 @@ function ajouter(e) {
   if (e.genre === "tour" && !e.passe) ligneTour = cible;
   if (e.genre === "effort" && e.cle) {
     selEffort.value = e.cle;
-    effortTour = e.vers || e.libelle || e.cle;
     majReglages();
-    majMesureCogitation();
   }
-  if (e.genre === "tour" && e.jetons) jetons += e.jetons;
   majCompteurs();
   if (suivre) allerEnBas(!e.passe);
 }
@@ -6000,24 +6005,8 @@ let rouleau = null, battementMesure = null;
 // Visible tant que quelque chose tourne vraiment : un tour de travail en cours, ou une
 // action non résolue. Le minuteur ne vit que pendant ce temps — laisser tourner un
 // setInterval sur une page au repos, c'est ce qui avait fini par coûter 1,5 Go de mémoire.
-// Ce que le tour a consomme, tel que le serveur le mesure. Remis a zero au DEBUT d'un tour
-// et pas a sa fin : le bilan reste lisible apres coup, et le tour suivant repart proprement.
-// Deux mesures, et elles ne se comportent pas pareil — c'est tout l'enjeu. Le CONTEXTE est
-// ce que la conversation pese maintenant : il ne s'additionne pas d'un echange a l'autre,
-// puisque le modele relit la meme chose. La SORTIE, elle, s'accumule : chaque echange produit
-// du texte nouveau. Les confondre affichait 294 k sur une conversation qui en pesait 98.
-let contexteTour = 0, sortieTour = 0, echangesTour = 0, recuParClaude = false;
-// Le niveau d'effort du tour en cours, tel que la page l'a vu passer. Tenu a part du
-// selecteur : celui-ci dit ce qui est REGLE, celui-la ce qui tourne.
-let effortTour = "";
-
-// Un millier est le seuil de lecture : au-dela, les unites ne disent plus rien et « 58,2 k »
-// se compare d'un coup d'oeil a « 26,0 k », ce que « 58241 » et « 26003 » ne font pas.
-function motDesJetons(n) {
-  if (!n) return "";
-  if (n < 1000) return `${n} jetons`;
-  return `${(n / 1000).toFixed(n < 100000 ? 1 : 0).replace(".", ",")} k jetons`;
-}
+// Le premier signe que l'API a repondu : la reponse a « mon message est-il arrive ? ».
+let recuParClaude = false;
 
 // Ce qui tourne alors qu'aucun tour n'est en cours. L'audio d'abord : c'est le seul envoi
 // qui a VRAIMENT lieu ici, il part en HTTP vers le PC et peut prendre plusieurs secondes sur
@@ -6060,18 +6049,10 @@ function majMesureCogitation() {
     el.className = "attente";
     return;
   }
-  // Le niveau en tete : c'est lui qui explique un tour long, et c'est ce qu'on regarde
-  // quand on se demande pourquoi celui-ci prend plus de temps que le precedent.
-  const bouts = effortTour ? [effortTour, duree] : [duree];
-  // Ce que la conversation pese, et ce que Claude vient d'ecrire. Deux chiffres justes
-  // valent mieux qu'un seul qui melange les deux.
-  if (contexteTour) bouts.push(motDesJetons(contexteTour));
-  if (sortieTour) bouts.push(`+${motDesJetons(sortieTour).replace(" jetons", "")}`);
-  // Ce qu'il a FAIT depuis le debut du tour. Les allers-retours du modele n'expliquent un tour
-  // long que tant qu'il n'a rien fait : apres, ils disent la meme chose en moins clair.
-  if (actionsTour) bouts.push(`${actionsTour} action${actionsTour > 1 ? "s" : ""}`);
-  else if (echangesTour > 1) bouts.push(`${echangesTour} échanges`);
-  el.textContent = bouts.join(" · ");
+  // Le temps, et rien d'autre. Il y avait ici le niveau d'effort, le poids de la conversation,
+  // les jetons ecrits et le nombre d'actions : « pas tres utile » (28 decembre 2026). Ce qu'il
+  // FAIT se lit dans le fil, ou d'un appui sur la pastille quand on l'a remonte.
+  el.textContent = `travaille · ${duree}`;
   el.className = "recu";
 }
 
@@ -6546,7 +6527,6 @@ function reserverPlace() {
   const enRoute = mouvements.has(champ) ? parseFloat(champ.style.height) - champ.offsetHeight : 0;
   const h = (barreSaisie.offsetHeight || 58) + Math.round(enRoute || 0);
   if (zoneFlux) zoneFlux.style.paddingBottom = (h + 60) + "px";
-  if (btnBas) btnBas.style.bottom = (h + 14) + "px";
   if (suivre) allerEnBas();
 }
 
@@ -6866,6 +6846,8 @@ composer.onsubmit = (ev, suite) => {
     enAttenteLecture.push(texte);
     majEnAttente();
   }
+  // « relis, puis envoie » restait douze secondes au-dessus d'une barre deja vide.
+  noteBarre(null);
   if (!parti) {
     // On le DIT plutôt que de laisser croire à un envoi : le message part à la reconnexion.
     noteBarre("hors ligne — le message part dès que la liaison revient");
@@ -7041,7 +7023,6 @@ if (btnQRouvrir) btnQRouvrir.onclick = () => { qReplie = false; majQuestionnaire
 // c'est ainsi qu'un apercu montrait des selecteurs vides en croyant montrer l'application.
 function oublierFlux() {
   flux.textContent = "";
-  actions = 0; jetons = 0;
   nouveauTour();
   idReponse = null; texteReponse = "";
   lignesVoix.clear();
@@ -7279,7 +7260,7 @@ function recevoir(e, etat = false) {
       // Un tour qui s'ouvre repart a zero : le compteur du tour precedent n'a plus cours, et
       // « reçu » doit redevenir faux, sinon le tour suivant naitrait deja confirme.
       if (e.actif && debutTravail == null) {
-        contexteTour = 0; sortieTour = 0; echangesTour = 0; recuParClaude = false;
+        recuParClaude = false;
         // Un tour reparti tout seul — une tache de fond qui se termine et redonne la parole
         // au modele — ne passe par aucun « toi ». Sans cette remise a zero, sa premiere
         // ligne ecrite masquait le bouton « écouter » du tour precedent et lisait les deux
@@ -7343,12 +7324,9 @@ function recevoir(e, etat = false) {
       viderDictee();
       noteBarre(null);
     }
-    // Les jetons du tour, mesures par le serveur. `recu` est le premier signe que l'API a
+    // `recu` est le premier signe que l'API a
     // repondu : c'est LA reponse a « est-ce que mon message est arrive ? ».
     if (e.genre === "jetons") {
-      contexteTour = Number(e.contexte) || 0;
-      sortieTour = Number(e.sortie) || 0;
-      echangesTour = Number(e.echanges) || 0;
       if (e.recu) recuParClaude = true;
       majMesureCogitation();
       return;
@@ -11150,7 +11128,7 @@ function placerPile() {
   const monte = bouton.classList.contains("vu")
     && doitMonter(bouton.offsetLeft, (bouton.offsetHeight || 0) + 8, notes);
   document.documentElement.style.setProperty("--bouton-bas",
-    monte ? ((bouton.offsetHeight || 0) + 12) + "px" : "0px");
+    monte ? ((bouton.offsetHeight || 0) + 8) + "px" : "0px");
   glisserPile(pile);
 }
 if (typeof ResizeObserver === "function") {

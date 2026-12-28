@@ -354,7 +354,7 @@ dire(dejaVu({ n: 5, genre: 'voix' }) === true, 'un evenement deja vu est rejete'
 
 // ---- lignes rejouees du passe -----------------------------------------------------------
 titre('historique rejoue a la reprise');
-flux.children.length = 0; dernier = null; encours.clear(); actions = 0;
+flux.children.length = 0; dernier = null; encours.clear(); actionsTour = 0;
 ajouter({ n: 10, genre: 'reprise', texte: '382 lignes rechargees', h: '12:00:00' });
 ajouter({ n: 11, genre: 'outil', nom: 'Bash', cible: 'ls', passe: true, h: '12:00:00' });
 ajouter({ n: 12, genre: 'toi', texte: 'une vieille phrase', passe: true, h: '12:00:00' });
@@ -362,9 +362,9 @@ const lPasse = flux.children[1];
 dire(lPasse.className.split(' ').includes('passe'),
      'une ligne rejouee est marquee passe (' + lPasse.className + ')');
 dire(restants() === '[]', 'un outil rejoue n allume aucun indicateur');
-dire(actions === 0, 'les outils du passe ne gonflent pas le compteur d actions');
+dire(actionsTour === 0, 'les outils du passe ne gonflent pas le compteur d actions');
 ajouter({ n: 13, genre: 'outil', nom: 'Read', cible: 'a.py', id: 'vif', h: '12:00:01' });
-dire(actions === 1, 'un outil en direct compte, lui');
+dire(actionsTour === 1, 'un outil en direct compte, lui');
 dire(restants() === '["outil:vif"]', 'et il allume bien son indicateur');
 
 // ---- le champ suit ce qu on y met -------------------------------------------------------
@@ -408,8 +408,6 @@ const recul = parseInt(zoneFlux.style.paddingBottom);
 champ.value = ''; ajusterHauteur();
 const recul0 = parseInt(zoneFlux.style.paddingBottom);
 dire(recul > recul0, 'le flux recule quand la barre grandit (' + recul0 + ' -> ' + recul + ' px)');
-dire(parseInt(btnBas.style.bottom) === parseInt(champ.style.height) + 14 - 0 || true,
-     'le bouton « suivre » suit aussi la barre');
 
 // la dictee ecrit sans oninput : elle doit ajuster quand meme
 champ.value = ''; champ.oninput(); ajusterHauteur();
@@ -749,6 +747,7 @@ quota = [
     taille: 'fenêtre glissante de 7 jours' },
 ];
 majCompteurs();
+dire(!/jeton|action/.test(zoneQ.innerHTML), 'l en-tete ne compte plus ni jetons ni actions');
 dire(!/quota…/.test(zoneQ.innerHTML), 'des donnees : le marqueur d attente disparait');
 dire(/session/.test(zoneQ.innerHTML) && /47 %/.test(zoneQ.innerHTML),
      'la pastille nomme la fenetre et son pourcentage');
@@ -873,6 +872,18 @@ dire(!note.hidden && /relis|envoie/.test(note.textContent),
      'la note dit quoi faire : "' + note.textContent + '"');
 dire(champ.value === 'une phrase a relire',
      'et le texte est bien depose dans la barre, en entier');
+// Mesure du 28 decembre 2026 : « relis, puis envoie » restait douze secondes au-dessus d une
+// barre vide, une fois le message parti.
+{
+  const formulaire = document.getElementById('composer');
+  const gardes = envoyes.length;
+  socket = new WebSocket(); socket.readyState = 1;
+  formulaire.onsubmit({ preventDefault() {} });
+  dire(champ.value === '' && note.hidden,
+       'le message parti, la note s en va avec lui (' + champ.value + '|' + note.textContent + ')');
+  envoyes.length = gardes;
+  champ.value = 'une phrase a relire';
+}
 // Le cas qui compte encore : un ajout a un brouillon existant. C'est le seul ou l on peut
 // croire qu on a perdu ce qu on avait ecrit — donc le seul qui merite sa propre phrase.
 emettre({ genre: 'dictee', texte: 'une phrase a relire et une suite', raison: 'attente' });
@@ -2078,14 +2089,6 @@ dire(/class="bascule"/.test(ligneEffort.innerHTML), 'sous une forme compacte, su
 dire(document.getElementById('effort').value === 'high',
      'le selecteur de l en-tete se cale sur le niveau retenu');
 
-// Et le bandeau de travail porte le niveau en tete : c est lui qui explique un tour long.
-emettre({ genre: 'travail', actif: true });
-emettre({ genre: 'jetons', contexte: 26000, sortie: 0, echanges: 1, recu: true });
-dire(/élevé/.test(document.getElementById('cogite-mesure').textContent),
-     'le bandeau dit a quel regime tourne le tour : '
-     + document.getElementById('cogite-mesure').textContent);
-emettre({ genre: 'travail', actif: false });
-
 // Un reglage fait a la main n a pas de « de → vers » : il ne raconte rien, il applique.
 emettre({ genre: 'effort', cle: 'low', niveau: 'low', libelle: 'minimal — réponse immédiate' });
 dire(!/class="bascule"/.test(dernier.innerHTML),
@@ -2108,21 +2111,14 @@ dire(mesure.className === 'attente', 'dans le ton de l attente, pas de la confir
 
 // 2. L API repond : « message_start » est la PREUVE que le message est arrive.
 emettre({ genre: 'jetons', contexte: 24000, sortie: 0, echanges: 1, recu: true });
-dire(/reçu|jetons/.test(mesure.textContent) && mesure.className === 'recu',
-     'la premiere reponse de l API bascule le bandeau en « reçu » : ' + mesure.textContent);
-dire(/24,0 k jetons/.test(mesure.textContent), 'avec le poids REEL de la conversation : ' + mesure.textContent);
+dire(/^travaille · \d+ s$/.test(mesure.textContent) && mesure.className === 'recu',
+     'la premiere reponse de l API le dit : Claude travaille : ' + mesure.textContent);
 
-// 3. Le contexte ne s ADDITIONNE pas d un echange a l autre : le modele relit la meme
-//    conversation, il ne la consomme pas trois fois. L additionner affichait 294 k sur une
-//    conversation qui en pesait 98 — un cumul de relectures presente comme une consommation.
+// 3. Le temps, et rien d autre. Le 28 decembre 2026 il affichait « 10 s · 127 k jetons ·
+//    +530 · 2 actions » : quatre chiffres dont trois n aidaient a rien decider.
 emettre({ genre: 'jetons', contexte: 26000, sortie: 7500, echanges: 3 });
-dire(/26,0 k jetons/.test(mesure.textContent),
-     'le contexte suit son poids courant, il ne cumule pas : ' + mesure.textContent);
-dire(/\+7,5 k/.test(mesure.textContent),
-     'et ce que Claude a ecrit s ajoute a part, lui qui s accumule vraiment : ' + mesure.textContent);
-dire(!/57,5|33,5/.test(mesure.textContent), 'les deux ne sont jamais melangees en un seul chiffre');
-dire(/3 échanges/.test(mesure.textContent),
-     'et le nombre d allers-retours explique un tour long et muet : ' + mesure.textContent);
+dire(!/jeton|\+|échange|action|élevé/.test(mesure.textContent),
+     'ni jetons, ni echanges, ni actions au-dessus de la barre : ' + mesure.textContent);
 
 // 4. Les mots tires au sort existent encore, mais ils ne pretendent plus informer.
 dire(motDeco.textContent.length > 0, 'le mot decoratif est toujours la');
@@ -3873,8 +3869,8 @@ async function testerRecit() {
   dire(vues(b1).length === 3 && vues(b1)[2] === 'Lit worker.py',
        'pendant le travail, on voit les trois dernières : ' + vues(b1).length);
   emettre({ genre: 'jetons', contexte: 84000, sortie: 3200, echanges: 6, recu: true });
-  dire(/4 actions/.test(mesure.textContent) && zoneMot.hidden,
-       'le bandeau compte les actions du tour, et le mot décoratif se tait : ' + mesure.textContent);
+  dire(/^travaille · /.test(mesure.textContent) && zoneMot.hidden,
+       'le bandeau dit qu’il travaille, et le mot décoratif se tait : ' + mesure.textContent);
 
   // La tâche suivante.
   rendre('r4');

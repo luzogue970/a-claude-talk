@@ -50,18 +50,29 @@ SCENES = """(async () => {
   scrollTo(0, fond()); await dodo(500);
   r.noteVue = note.offsetHeight;
   r.pastille = await film(() => haut(note), () => scrollTo(0, fond() - 900));
-  r.cible = bas.offsetHeight;
+  await dodo(300);
+  // La cible du pouce deborde le dessin : on touche a 5 px au-dessus et on doit tomber dessus.
+  { const b = bas.getBoundingClientRect(), n = note.getBoundingClientRect();
+    const la = y => document.elementFromPoint(b.left + b.width / 2, y) === bas;
+    r.cible = la(b.top - 5) && la(b.bottom + 5) ? Math.round(b.height + 10) : 0;
+    r.rang = [Math.round(b.top - n.top), Math.round(b.bottom - n.bottom), Math.round(b.left - n.right)]; }
+  // 28 decembre 2026 : « relis, puis envoie », l'etat et « suivre » en escalier sur trois lignes.
+  { const vues = () => ["cogitation", "note-barre"].filter(i => document.getElementById(i).offsetHeight).join();
+    noteBarre("relis, puis envoie"); r.passagere = vues();
+    noteBarre("une erreur", true); r.erreur = vues();
+    noteBarre(null); r.rendue = vues(); await dodo(300); }
   scrollTo(0, fond()); await dodo(500);
   r.bouton = await film(lecteurFond(bas), () => scrollTo(0, fond() - 900));
 
-  // Une note large passe sous le bouton : elle, elle doit s'ecarter — en glissant.
-  const large = document.getElementById("note-barre");
+  // Un bandeau pleine largeur passe sous le bouton : lui doit s'ecarter — en glissant.
+  const large = document.getElementById("jointes"), etat = zoneCogite;
+  etat.hidden = true; large.style.cssText = "align-self:stretch;height:36px";
   scrollTo(0, fond()); await dodo(500);
   large.textContent = "une note qui arrive jusqu'au bord droit"; large.hidden = false; await dodo(500);
   r.large = await film(() => haut(large), () => scrollTo(0, fond() - 900));
   const rl = large.getBoundingClientRect(), rb = bas.getBoundingClientRect();
   r.recouvre = rl.bottom > rb.top && rl.right > rb.left;
-  large.hidden = true; await dodo(300);
+  large.hidden = true; large.style.cssText = ""; large.textContent = ""; etat.hidden = false; await dodo(300);
 
   r.retour = await film(() => scrollY, () => bas.click(), 900);
   r.reste = fond() - scrollY; r.suit = suivre;
@@ -163,8 +174,13 @@ async def parcours():
                 nav.dire(glisse(m["bouton"]) and m["bouton"]["a"] == 1,
                          "et lui arrive en fondu")
                 nav.dire(m["cible"] >= 40, f"il se touche du pouce ({m['cible']} px)")
+                nav.dire(m["rang"][:2] == [0, 0] and m["rang"][2] >= 8,
+                         f"l'etat et la fleche tiennent sur la meme ligne ({m['rang']})")
+                nav.dire(m["passagere"] == "note-barre" and m["rendue"] == "cogitation",
+                         "une note passagere prend la place de l'etat, puis la lui rend")
+                nav.dire(m["erreur"] == "cogitation,note-barre", "une erreur ne cache pas l'etat")
                 nav.dire(glisse(m["large"]) and not m["recouvre"],
-                         f"une note large s'ecarte en glissant ({m['large']['total']:.0f} px)")
+                         f"un bandeau large s'ecarte en glissant ({m['large']['total']:.0f} px)")
                 nav.dire(m["retour"]["etapes"] >= 6 and abs(m["reste"]) < 2 and m["suit"],
                          "un appui ramene en bas en glissant")
                 nav.dire(glisse(m["ligne"]) and abs(m["resteLigne"]) < 2 and m["suitLigne"],

@@ -39,6 +39,7 @@ DEFILER = """(async () => {
       droite: Math.round(innerWidth - b[3].right) }; };
   const vu = () => ({ air: air(), haut: h.offsetHeight, arreter: document.getElementById("arreter").offsetHeight,
     tache: document.getElementById("cogite-tache").offsetHeight });
+  noteBarre(null);   // « rebranche », a l'ouverture, tient la place de la pastille
   scrollTo(0, doc()); await new Promise(r => setTimeout(r, 400));
   const r = { bas: vu(), docs: [doc()], bascules: 0 };
   let der = h.className;

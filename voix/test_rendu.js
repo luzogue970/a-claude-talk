@@ -1602,7 +1602,7 @@ if (r.liaison) {
     dire(x.sousPastille >= 0,
          `${ou} : la dernière action ne passe pas sous la pastille du bas (${x.sousPastille} px d'air)`);
     dire(x.bandeauEnBas, `${ou} : revenu en bas, elle ne se lit pas deux fois`);
-    dire(x.bandeauAuRepos && x.pastille <= 34,
+    dire(x.bandeauAuRepos && x.pastille <= 38,
          `${ou} : remonté pour lire, il ne reste qu'une pastille (${x.pastille} px)`);
   }
   dire(rt.taches && rt.taches.boutons.every(b => b.h >= 40) && rt.taches.tete.h >= 40,
