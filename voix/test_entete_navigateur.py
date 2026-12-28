@@ -28,7 +28,16 @@ from tableau import Tableau              # noqa: E402
 DEFILER = """(async () => {
   const h = document.querySelector("header"), doc = () => document.documentElement.scrollHeight;
   const image = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const vu = () => ({ haut: h.offsetHeight, arreter: document.getElementById("arreter").offsetHeight,
+  // L'air de la ligne du titre : le plus petit ecart entre deux voisins, et le vide au-dessus
+  // et en dessous de ce qui s'y LIT.
+  // La fleche se compte a son dessin (18 px) : sa cible, invisible, va jusqu'au titre.
+  const air = () => {
+    const b = ["retour", "ou", "etat", "deploie"].map(i => document.getElementById(i).getBoundingClientRect());
+    const t = document.querySelector("#deploie").getBoundingClientRect(), e = h.getBoundingClientRect();
+    return { entre: Math.round(Math.min(b[1].left - b[0].left - 18, b[2].left - b[1].right, b[3].left - b[2].right)),
+      bord: Math.round(Math.min(t.top - e.top, e.bottom - t.bottom)),
+      droite: Math.round(innerWidth - b[3].right) }; };
+  const vu = () => ({ air: air(), haut: h.offsetHeight, arreter: document.getElementById("arreter").offsetHeight,
     tache: document.getElementById("cogite-tache").offsetHeight });
   scrollTo(0, doc()); await new Promise(r => setTimeout(r, 400));
   const r = { bas: vu(), docs: [doc()], bascules: 0 };
@@ -94,8 +103,12 @@ async def parcours():
                 print("      " + str(m))
                 nav.dire(m["bas"]["haut"] <= 100 and m["bas"]["arreter"] >= 40,
                          f"en bas, deux lignes, et « arreter » sous le doigt ({m['bas']['haut']} px)")
-                nav.dire(m["lit"]["haut"] <= 46,
+                nav.dire(m["lit"]["haut"] <= 54,
                          f"je remonte lire : il n'en reste qu'une ({m['lit']['haut']} px)")
+                for ou in ("bas", "lit"):
+                    a = m[ou]["air"]
+                    nav.dire(a["entre"] >= 10 and a["bord"] >= 4 and a["droite"] >= 10,
+                             f"et la ligne du titre respire, rien n'y est colle ({ou} : {a})")
                 nav.dire(m["lit"]["tache"] == 0, "et la tache en cours ne couvre plus le texte")
                 nav.dire(m["touche"]["tache"] > 0, "un appui sur la pastille la montre")
                 nav.dire(len(m["docs"]) == 1,

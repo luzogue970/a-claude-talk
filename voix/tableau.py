@@ -3156,12 +3156,23 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      (voir `poserEntete`) : une transition la donnerait fausse. */
   header.compact #pupitre, header.compact .zone-direct, header.compact .rang-bas,
   header.compact #alerte-entete { display: none; }
-  header.compact { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
+  header.compact { padding-top: calc(5px + env(safe-area-inset-top)); padding-bottom: 5px; }
   /* `relit` et pas `lecture` : ce mot-la porte deja une marge, et la conversation sautait de
      six pixels sous le doigt.
      On relit la conversation : il ne reste que la ligne du titre. Arreter, modele et effort
      reviennent des qu'on redescend. */
-  header.relit { padding-top: calc(1px + env(safe-area-inset-top)); padding-bottom: 1px; }
+  /* La ligne du titre respire. Serree, avec trois contours cote a cote, elle etait illisible
+     et laide (« trop serre, c'est moche », 28 decembre 2026). La place vient des contours et
+     de la marque, jamais des espaces. L'etat n'est plus que son point ; il redevient une
+     pastille quand la liaison flanche, parce que la il faut le voir. */
+  header.compact .rang-titre { gap: 12px; }
+  header.compact h1 .marque { display: none; }
+  header.compact #retour { border-color: transparent; justify-content: flex-start; margin-right: -8px; }
+  header.compact #deploie { border-color: transparent; background: none; padding-left: 0; padding-right: 0; }
+  header.compact #etat:not(.e-reprise):not(.e-perdu) { font-size: 0; gap: 0; padding: 0; border: 0;
+    background: none; min-width: 8px; }
+  header.compact #etat:not(.e-reprise):not(.e-perdu)::before { width: 8px; height: 8px; }
+  header.compact .zone-controles { gap: 8px; }
   header.relit > :not(#retour):not(.rang-titre) { display: none; }
 
   /* --- Selects --------------------------------------------------------------
@@ -3298,12 +3309,8 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #composer { gap: 8px 6px; }
   #depart { gap: 4px; }
   #envoyer { padding: 0 11px; font-size: 13px; }
-  header { padding-left: 10px; padding-right: 10px; column-gap: 6px; }
-  /* Quinze pixels repris sur les espaces et la marque : ce sont ceux qui manquaient au nom de
-     la conversation quand la version porte « ↑2 » (167 px pour 180). */
-  .rang-titre { gap: 6px; }
-  header h1 { font-size: 14px; gap: 4px; }
-  header h1 .marque { width: 16px; height: 16px; }
+  header { padding-left: 12px; padding-right: 12px; }
+  header h1 { font-size: 14px; }
   #flux { padding-left: 11px; padding-right: 11px; }
   .zone-controles button { padding: 6px 9px; font-size: 12.5px; }
 }

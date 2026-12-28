@@ -1244,7 +1244,7 @@ dire(r.entete <= 130, `l'en-tête tient en trois rangs (${r.entete} px)`);
 {
   const l = rt.lecture;
   dire(l.bas <= 100, `au téléphone, l'en-tête replié tient en deux lignes (${l.bas} px)`);
-  dire(l.haut <= 44 && l.retour >= 40,
+  dire(l.haut <= 54 && l.retour >= 40,
        `quand je remonte lire, il n'en reste qu'une (${l.haut} px), la flèche se touche toujours`);
   dire(l.docAvant === l.docApres && l.docFin === l.docAvant
        && Math.abs(l.docPlein - l.docAvant) <= 1,
