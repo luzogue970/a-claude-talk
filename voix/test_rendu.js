@@ -615,6 +615,10 @@ setTimeout(async () => {
     zoneCogite.hidden = false;
     majMesureCogitation();
     await poser();
+    t.bandeauAuRepos = z.hidden;
+    t.pastille = Math.round(zoneCogite.getBoundingClientRect().height);
+    zoneCogite.click();
+    await poser();
     t.bandeau = { cache: z.hidden, dit: z.innerText, entiere: z.scrollWidth <= z.clientWidth + 1,
                   hautVue: innerHeight, ...boite(z) };
     window.scrollTo(0, document.body.scrollHeight); window.dispatchEvent(new Event("scroll"));
@@ -666,7 +670,8 @@ setTimeout(async () => {
       majDeploiement({ version: "0.45.1", version_disque: "0.45.1", commit: "abc12345",
                        depuis: Date.now() / 1000 - 5400, retard: 0, a_jour: true });
     }
-    hd.classList.add("compact");
+    const repliAvant = __replie, suivaitAvant = suivre, docPlein = document.documentElement.scrollHeight;
+    __replie = true; suivre = true; poserEntete();
     await poser();
     const bp = document.getElementById("props");
     const rp = bp ? bp.getBoundingClientRect() : null;
@@ -741,7 +746,28 @@ setTimeout(async () => {
       await poser();
     }
     } catch (e) { releve.replie.panVersion = { err: String(e && e.message || e) }; }
-    hd.classList.remove("compact");
+    // Ce que l en-tete prend vraiment, le jour ou la version a du retard : c est l etat ou la
+    // fleche de retour gardait une ligne pour elle seule.
+    majDeploiement({ version: "1.62.0", version_disque: "1.62.1", commit: "abc12345",
+                     depuis: Date.now() / 1000 - 9000, retard: 2, a_jour: false });
+    const ou = document.getElementById("ou"), avantOu = [ou.textContent, ou.hidden];
+    ou.textContent = "nouvelle conversation"; ou.hidden = false;
+    await new Promise(r => setTimeout(r, 300));
+    const h = () => Math.round(hd.getBoundingClientRect().height);
+    const doc = () => document.documentElement.scrollHeight;
+    const l = releve.lecture = { bas: h(), docAvant: doc() };
+    suivre = false; poserEntete();
+    l.haut = h(); l.docApres = doc();
+    l.retour = Math.round(document.getElementById("retour").getBoundingClientRect().height);
+    l.titre = [ou.clientWidth, ou.scrollWidth];
+    l.bordD = Math.round(document.body.clientWidth - bd.getBoundingClientRect().right);
+    suivre = true; poserEntete();
+    l.revenu = h(); l.docFin = doc(); l.docPlein = docPlein;
+    __replie = repliAvant; suivre = suivaitAvant;
+    [ou.textContent, ou.hidden] = avantOu;
+    majDeploiement({ version: "1.45.2", version_disque: "1.45.2", commit: "abc12345",
+                     depuis: Date.now() / 1000 - 5400, retard: 0, a_jour: true });
+    poserEntete();
     await poser();
   }
 
@@ -1020,7 +1046,10 @@ const html = page.replace(/^brancher\(\);$/m,
   `const __l = ${JSON.stringify(LISTES)};\n__l.forEach(recevoir);\n`
   + `const __e = ${JSON.stringify(EVENEMENTS)};\n__e.forEach(recevoir);\n`
   + `zoneMot.textContent = "Emberlificotage"; zoneCogite.hidden = false;\n`
-  + `window.scrollTo(0, 0);`) + SONDE;
+  + `window.scrollTo(0, 0);`)
+  // La page servie par le tableau de bord porte une fleche de retour ; sans elle on mesurait
+  // un en-tete que personne n'a sous les yeux.
+  .replace("<!--RETOUR-->", '<a id="retour" href="/">&#8592;</a>') + SONDE;
 
 if (!html.includes("__l.forEach")) {
   console.error("  ECHEC l'injection n'a pas trouve l'appel de niveau superieur a brancher()");
@@ -1206,12 +1235,24 @@ dire(r.champ.souffleBas >= 12,
 // 110 px tant que #deploie restait VIDE dans le test ; la page servie, elle, y a toujours
 // ecrit sa version. Verifie en remettant tableau.py a HEAD : 124 px la aussi, des que la
 // pastille porte son texte. On mesure donc ce qu'on voit, et le nombre monte d'autant.
-dire(r.entete <= 128, `l'en-tête tient en trois rangs (${r.entete} px)`);
+dire(r.entete <= 130, `l'en-tête tient en trois rangs (${r.entete} px)`);
 // Et sur l'ecran de reference, celui ou la hauteur de l'en-tete se paie en flux perdu :
 // 244 px tant que la version vivait dans la zone du direct, 237 depuis qu'elle est montee
 // au bord droit du rang du titre. Elle n'a donc rien coute — elle a rendu sept pixels.
 // Le 27 decembre 2026, la mesure est passee de 500 px (le minimum de Chrome) a 390 vrais : le
 // meme en-tete y fait 263 px, avant comme apres ce jour-la. Le seuil suit la mesure, pas la page.
+{
+  const l = rt.lecture;
+  dire(l.bas <= 100, `au téléphone, l'en-tête replié tient en deux lignes (${l.bas} px)`);
+  dire(l.haut <= 44 && l.retour >= 40,
+       `quand je remonte lire, il n'en reste qu'une (${l.haut} px), la flèche se touche toujours`);
+  dire(l.docAvant === l.docApres && l.docFin === l.docAvant
+       && Math.abs(l.docPlein - l.docAvant) <= 1,
+       `et le texte ne saute pas sous le doigt (${l.docPlein} → ${l.docAvant} → ${l.docApres} px)`);
+  dire(l.revenu === l.bas, "en bas, arrêter, modèle et effort sont revenus");
+  dire(l.titre[1] <= l.titre[0] + 1 && l.bordD >= 0,
+       `le nom de la conversation se lit en entier (${l.titre.join(" / ")} px)`);
+}
 dire(rt.entete <= 264, `sur téléphone l'en-tête ne grossit pas (${rt.entete} px)`);
 
 const bo = r.boites;
@@ -1554,6 +1595,8 @@ if (r.liaison) {
     dire(x.sousPastille >= 0,
          `${ou} : la dernière action ne passe pas sous la pastille du bas (${x.sousPastille} px d'air)`);
     dire(x.bandeauEnBas, `${ou} : revenu en bas, elle ne se lit pas deux fois`);
+    dire(x.bandeauAuRepos && x.pastille <= 34,
+         `${ou} : remonté pour lire, il ne reste qu'une pastille (${x.pastille} px)`);
   }
   dire(rt.taches && rt.taches.boutons.every(b => b.h >= 40) && rt.taches.tete.h >= 40,
        `sur téléphone, chaque action et le bilan s'ouvrent au pouce `

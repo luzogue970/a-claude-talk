@@ -307,7 +307,9 @@ s'appellent « Bash », et 78 % des lignes étaient coupées à 390 px, dont 23 
 - **Le travail d'un agent vit sous l'action qui l'a lancé.** Posé dans le flux, il coupait la
   tâche en deux et le compte ne voulait plus rien dire. En fond, c'est sa sortie de la liste des
   agents qui le dit fini, pas son résultat : celui-là n'est qu'un accusé de réception.
-- **La tâche se redit contre la barre de saisie quand on a remonté le fil**, et seulement là.
+- **Remonter le fil, c'est lire : tout s'efface.** L'en-tête tient en une ligne
+  (`header.relit`), et la tâche en cours n'est qu'une pastille ; un appui la déplie. La place
+  rendue reste en marge sous l'en-tête (`poserEntete`), sinon le texte saute sous le doigt.
 
 ## `/etat.json` date le TOUR, et c'est autre chose que l'âge de la session
 

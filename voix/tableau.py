@@ -1827,8 +1827,11 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
   border:1px solid var(--bord);border-radius:999px;padding:5px 13px 5px 10px;
   font-size:12.5px;color:var(--pensee)}
 #cogitation[hidden]{display:none}
-/* La tache en cours, sous la mesure, et seulement quand on a remonte le fil. Une phrase se lit
-   en entier : elle passe a la ligne, elle ne se coupe pas. */
+/* La tache en cours, sous la mesure, quand on a remonte le fil ET qu'on touche la pastille.
+   Affichee d'office, elle couvrait trois lignes de ce qu'on etait remonte lire. Une phrase se
+   lit en entier : elle passe a la ligne, elle ne se coupe pas. */
+#cogitation.touchable{position:relative;cursor:pointer}
+#cogitation.touchable::before{content:"";position:absolute;inset:-7px 0}
 #cogitation:has(#cogite-tache:not([hidden])){flex-wrap:wrap;border-radius:14px}
 #cogite-tache{flex:1 0 100%;min-width:0;font-size:13px;line-height:1.4;color:#aeb8c4}
 #cogite-tache[hidden]{display:none}
@@ -3067,8 +3070,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      place du point colore de l'etat, qui reste lisible a lui seul : ambre, ça se reconnecte ;
      rouge, c'est perdu. Un titre demesure finit donc par s'elider, mais apres avoir pris
      tout ce qui pouvait l'etre — et les titres sont tenus a deux mots a la source. */
-  header h1 { font-size: 15px; gap: 6px; min-width: 0; flex: 0 0 auto; order: 0;
-    max-width: calc(100% - 42px); }
+  /* La fleche de retour reste sur la ligne du titre. En base automatique, le rang demandait
+     la largeur de son texte : des que la version portait « ↑2 » il passait DESSOUS, et la
+     fleche gardait une ligne pour elle seule — 161 px d'en-tete repliee (28 decembre 2026).
+     Base nulle : c'est le nom de la conversation qui cede, jamais la hauteur. */
+  .rang-titre { flex: 1 1 0; gap: 8px; }
+  header h1 { font-size: 15px; gap: 6px; min-width: 0; flex: 0 1 auto; order: 0; }
   header h1 .marque { width: 19px; height: 19px; }
   /* La marque dessinee suffit a dire quelle application c'est. Le mot, lui, occupait la
      place du seul texte qui change d'un onglet a l'autre. */
@@ -3079,7 +3086,7 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   /* L'etat cede toute la place, jusqu'a n'etre plus que son point : c'est lui qui porte le
      sens depuis qu'il a une couleur par situation. Le detail complet vit dans la barre de
      saisie, juste en dessous, et dans l'infobulle. */
-  #etat { order: 1; font-size: 11.5px; flex: 0 1 auto; min-width: 22px;
+  #etat { order: 1; font-size: 11.5px; flex: 0 9999 auto; min-width: 22px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; }
   /* Reduit a rien, il reste son point colore : une pastille de huit pixels qui dit encore
      « ça se reconnecte » ou « c'est perdu ». Mieux qu'un mot coupe en deux. */
@@ -3144,12 +3151,18 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #compteurs { font-size: 11px; gap: 6px; }
   #compteurs > * { flex: 0 0 auto; white-space: nowrap; }
   #travail { white-space: nowrap; }
-  #pupitre, .zone-direct, .rang-bas, #alerte-entete { max-height: 240px;
-    transition: max-height .2s ease-out, opacity .15s ease-out, margin .2s ease-out; }
+  /* `display`, et plus `max-height:0` : une rangee repliee a zero gardait l'espace entre les
+     rangees, douze pixels de vide sous l'en-tete. Et la hauteur se mesure dans la foulee
+     (voir `poserEntete`) : une transition la donnerait fausse. */
   header.compact #pupitre, header.compact .zone-direct, header.compact .rang-bas,
-  header.compact #alerte-entete {
-    max-height: 0; opacity: 0; overflow: hidden; pointer-events: none;
-    padding-top: 0; padding-bottom: 0; border-top-width: 0; margin: -6px 0 0; }
+  header.compact #alerte-entete { display: none; }
+  header.compact { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
+  /* `relit` et pas `lecture` : ce mot-la porte deja une marge, et la conversation sautait de
+     six pixels sous le doigt.
+     On relit la conversation : il ne reste que la ligne du titre. Arreter, modele et effort
+     reviennent des qu'on redescend. */
+  header.relit { padding-top: calc(1px + env(safe-area-inset-top)); padding-bottom: 1px; }
+  header.relit > :not(#retour):not(.rang-titre) { display: none; }
 
   /* --- Selects --------------------------------------------------------------
      Mesure : appearance « auto » → WebKit peint le controle natif en blanc,
@@ -3265,7 +3278,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
      sur la derniere version ». La hauteur se prend ailleurs. */
   #deploie .num { display: inline; }
   /* Le libelle se raccourcit, le bouton reste : c'est lui qui compte. */
-  #deploie { padding: 2px 7px; gap: 4px; }
+  #deploie { padding: 2px 6px; gap: 0 4px; }
+  /* La date SOUS le numero : le bouton fait 40 px de haut de toute façon, et les soixante
+     pixels rendus en largeur sont ceux du nom de la conversation. */
+  #deploie { display: inline-grid; grid-template-columns: auto auto; align-content: center;
+    justify-content: start; line-height: 1.3; }
+  #deploie .quand { grid-column: 2; }
 
   /* Recalibre : la rangee porte un rond de plus depuis que cet appareil peut lire et
      dicter lui-meme. Mesure a 390 px — 360 px de contenu pour 366 disponibles, plus les
@@ -3280,8 +3298,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #composer { gap: 8px 6px; }
   #depart { gap: 4px; }
   #envoyer { padding: 0 11px; font-size: 13px; }
-  header { padding-left: 10px; padding-right: 10px; }
-  header h1 { font-size: 14px; }
+  header { padding-left: 10px; padding-right: 10px; column-gap: 6px; }
+  /* Quinze pixels repris sur les espaces et la marque : ce sont ceux qui manquaient au nom de
+     la conversation quand la version porte « ↑2 » (167 px pour 180). */
+  .rang-titre { gap: 6px; }
+  header h1 { font-size: 14px; gap: 4px; }
+  header h1 .marque { width: 16px; height: 16px; }
   #flux { padding-left: 11px; padding-right: 11px; }
   .zone-controles button { padding: 6px 9px; font-size: 12.5px; }
 }
@@ -5083,13 +5105,17 @@ function majBloc(b) {
   if (b === blocOuvert) majTache();
 }
 
-// Sur quoi il travaille, contre la barre de saisie — seulement quand on a remonté le fil. En
-// bas, le bloc est juste au-dessus : le redire ferait lire deux fois la même chose.
+// Sur quoi il travaille, contre la barre de saisie — quand on a remonté le fil et qu'on touche
+// la pastille. D'office, ça cachait la conversation à qui remontait pour la lire. En bas, le
+// bloc est juste au-dessus : le redire ferait lire deux fois la même chose.
+let tacheDepliee = false;
 function majTache() {
   const z = document.getElementById("cogite-tache");
   if (!z) return;
   const b = blocOuvert, a = b && b.actions[b.actions.length - 1];
-  z.hidden = suivre || !a;
+  if (suivre) tacheDepliee = false;
+  zoneCogite.classList.toggle("touchable", !suivre && !!a);
+  z.hidden = suivre || !a || !tacheDepliee;
   if (z.hidden) return;
   const n = b.actions.length;
   z.innerHTML = (b.titre ? `<b>${ech(b.titre)}</b>` : "")
@@ -10896,17 +10922,32 @@ function brancher() {
 }
 // Sur téléphone, l'en-tête complet prend un quart de l'écran. Dès qu'on lit la conversation,
 // il se replie à ses deux premières lignes (titre, état, micro, arrêter, modèle) et redevient
-// entier en haut de page. Hystérésis : replier retire ~110 px au document, et sur une page
-// courte le défilement retomberait sous le seuil — l'en-tête battrait. On ne replie donc
-// qu'avec de la marge, et on ne déplie qu'au sommet. La feuille de bureau ignore la classe.
+// entier en haut de page. Et quand on a remonté le fil, on LIT : il n'en reste qu'une ligne.
+//
+// La place qu'il rend est gardée en marge sous lui : sans elle le document raccourcit, le texte
+// saute sous le doigt, et près d'un seuil on le repasserait aussitôt — l'en-tête battrait. On
+// le rouvre donc à l'instant où cette marge deviendrait visible. La feuille de bureau ignore
+// les deux classes.
 const __entete = document.querySelector("header");
-let __replie = false;
-function __plierEntete() {
-  const marge = document.documentElement.scrollHeight - innerHeight;
-  if (!__replie && scrollY > 160 && marge > 320) __replie = true;
-  else if (__replie && scrollY < 8) __replie = false;
-  else return;
+let __replie = false, enLecture = false, __pleine = 0, __marge = 0;
+// Au dixième de pixel : `offsetHeight` arrondit, et l'arrondi se voyait — un pixel de saut.
+const hautEntete = () => __entete.getBoundingClientRect().height || 0;
+function poserEntete() {
+  const lit = __replie && !suivre;
+  if (!__entete) return;
+  if (__replie && !__entete.classList.contains("compact")) __pleine = hautEntete();
   __entete.classList.toggle("compact", __replie);
+  __entete.classList.toggle("relit", lit);
+  enLecture = lit;
+  __marge = __replie ? Math.max(0, __pleine - hautEntete()) : 0;
+  __entete.style.marginBottom = __marge ? __marge + "px" : "";
+}
+function __plierEntete() {
+  const reste = document.documentElement.scrollHeight - innerHeight;
+  if (!__replie && scrollY > Math.max(160, __entete.offsetHeight || 0) && reste > 320) __replie = true;
+  else if (__replie && scrollY < Math.max(8, __marge)) __replie = false;
+  else return;
+  poserEntete();
 }
 if (__entete && typeof addEventListener === "function") {
   addEventListener("scroll", __plierEntete, { passive: true });
@@ -10940,6 +10981,7 @@ function majSuivre() {
   // bouton. Et un document plus court que la fenetre est toujours « en bas ».
   const loin = total > hauteur && hauteur + position < total - 60;
   suivre = !loin;
+  if (enLecture !== (__replie && !suivre)) poserEntete();
   majTache();
   bouton.style.display = loin ? "block" : "none";
   // Mesure APRES l'affichage : un element en display:none a une hauteur nulle, et la
@@ -10975,6 +11017,8 @@ if (typeof ResizeObserver === "function" && flux) {
 // Et au chargement, une fois la mise en page faite : sans ça, une conversation rouverte en
 // haut n'a son bouton qu'au premier geste — c'est-a-dire trop tard pour servir.
 demanderMajSuivre();
+
+zoneCogite.onclick = () => { if (!suivre) { tacheDepliee = !tacheDepliee; majTache(); } };
 
 document.getElementById("bas").onclick = () => {
   suivre = true;

@@ -3895,9 +3895,14 @@ async function testerRecit() {
   majTache();
   dire(enTache.hidden, 'en bas du fil, le bandeau ne redit pas ce qui est juste au-dessus');
   suivre = false; majTache();
+  dire(enTache.hidden, 'remonté pour lire, il ne couvre pas la conversation');
+  zoneCogite.onclick();
   dire(!enTache.hidden && /La cause est trouvée/.test(enTache.innerHTML)
        && /2ᵉ action : Lit worker\.py/.test(enTache.innerHTML),
-       'remonté dans le fil, il dit la tâche et l’action : ' + lire(enTache));
+       'un toucher sur la pastille dit la tâche et l’action : ' + lire(enTache));
+  suivre = true; majTache();
+  suivre = false; majTache();
+  dire(enTache.hidden, 'revenu en bas puis remonté, il s’est replié');
   suivre = true; majTache();
 
   titre('ce que Claude fait : revenir voir après coup');
