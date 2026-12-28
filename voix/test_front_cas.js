@@ -1342,6 +1342,29 @@ dire(btnCouper.hidden, 'la lecture finie, le bouton se retire');
 location.hostname = hoteAvantLecture;   // fin du bloc « devant la machine »
 
 // ---- rejeu de l etat a la connexion --------------------------------------------------------
+titre('un agent neuf renumerote depuis 1 : la page restee ouverte l entend quand meme');
+// 28 decembre 2026 : apres une mise a jour, la page ignorait tout ce que disait l'agent neuf
+// — ses numeros etaient plus petits que les siens — et la conversation semblait morte.
+{
+  suivreSerie('ancien');
+  recevoir({ genre: 'toi', n: vuJusqua + 5000, texte: 'avant la mise a jour', h: '12:00:00' });
+  champ.value = 'mon brouillon';
+  const avant = flux.children.length;
+  suivreSerie('ancien');
+  dire(flux.children.length === avant, 'une simple reconnexion au meme agent ne vide rien');
+  suivreSerie(undefined);
+  dire(flux.children.length === avant, 'un agent d avant, qui ne se nomme pas, non plus');
+  suivreSerie('neuf');
+  recevoir({ genre: 'etat', n: 1, vers: 'listening' }, true);
+  recevoir({ genre: '_histoire', evenements: [
+    { genre: 'toi', n: 2, texte: 'avant la mise a jour', h: '12:00:00' }] });
+  dire(flux.children.length === 1 && vuJusqua === 2,
+       'l agent neuf est entendu, et la conversation n est pas affichee deux fois ('
+       + flux.children.length + ' ligne)');
+  dire(champ.value === 'mon brouillon', 'le brouillon de la barre reste');
+  champ.value = '';
+}
+
 titre('rejeu de l etat : les listes se remplissent quel que soit l ordre des numeros');
 // Le bug, reproduit : le serveur rejoue l'etat dans l'ordre de son dictionnaire, donc le quota
 // (numero eleve, republie a chaque tour) arrive AVANT les modeles (numero bas, publies au
@@ -5549,6 +5572,112 @@ function testerVersionEnService() {
   pan.hidden = true;
 }
 
+// « Semble ne pas marcher, être longue, zéro info pour voir l avancement » (28 decembre 2026).
+// L agent est ferme au milieu : c est la page qui doit tenir le recit d un bout a l autre.
+function testerSuiviMaj() {
+  const vraiTemps = Date.now;
+  let t = vraiTemps();
+  Date.now = () => t;
+  const passe = ms => { for (let i = 0; i < ms; i += 500) { t += 500; dernierPouls = t; ticMaj(); } };
+  const bande = document.getElementById('maj-bande');
+  const titre = () => document.getElementById('majb-titre').textContent;
+  const dit = () => document.getElementById('majb-dit').textContent;
+  const duree = () => document.getElementById('majb-duree').textContent;
+  const boutons = () => suiviMaj && suiviMaj.annulable && suiviMaj.phase === 'attente';
+  const ancien = t / 1000 - 9000;
+  const bonjour = (depuis, plus) => socket.onmessage({ data: JSON.stringify({
+    genre: '_bonjour', version: MA_VERSION, etat: 'listening', rejoue: 0,
+    deploiement: { version: '1.62.0', version_disque: '1.62.0', depuis, retard: 0, a_jour: true },
+    ...plus }) });
+  const maj = (e, rejoue) => recevoir({ genre: 'maj', voulue: true, attend: '', quoi: '', echec: '',
+                                        depuis: t / 1000, ...e }, rejoue);
+  const depart = () => {
+    poserSuivi(null); sockets.length = 0; brancher(); ouvrirSock();
+    majDeploiement({ version: '1.61.1', version_disque: '1.62.0', depuis: ancien, retard: 2 });
+    majVoulue = false;
+  };
+  const debutAvant = debutTravail;
+  debutTravail = null;
+
+  depart();
+  lancerMiseAJour();
+  dire(!bande.hidden && /vers v1\.62\.0/.test(titre()),
+       'des l appui, avant toute reponse, je vois que la mise a jour est partie : ' + titre());
+  maj({ attend: 'tour' });
+  dire(/fini ce tour/.test(dit()) && boutons(), 'elle dit qu elle attend la fin du tour, et s annule');
+  passe(20000);
+  dire(duree() === '20 s', 'et le temps passe a l ecran (' + duree() + ')');
+  maj({ attend: 'fond', quoi: 'la suite de tests' });
+  dire(/la suite de tests/.test(dit()) && /dix minutes/.test(dit()),
+       'une tache de fond la retient : je sais laquelle, et jusqu a quand');
+  maj({ attend: 'tour' });
+  fermerSock(1006);
+  dire(suiviMaj.phase === 'attente' && /reconnexion/.test(document.getElementById('etat').textContent),
+       'le reseau qui tombe pendant qu elle attend n est pas pris pour la mise a jour');
+  brancher(); ouvrirSock(); maj({ attend: 'tour' }, true); bonjour(ancien);
+  dire(suiviMaj.phase === 'attente', 'et au retour elle attend toujours');
+
+  maj({ attend: '' });
+  dire(/se ferme/.test(dit()) && !boutons(), 'plus rien ne la retient : elle ferme, trop tard pour annuler');
+  fermerSock(1006);
+  dire(/mise à jour/.test(document.getElementById('etat').textContent),
+       'la coupure prevue ne s affiche pas comme une panne : '
+       + document.getElementById('etat').textContent);
+  echecs = 6;
+  coupeDepuis = t - 30000;
+  direLiaison();
+  dire(document.getElementById('liaison').hidden, 'et le panneau de panne ne s ouvre pas par-dessus');
+  dire(attenteRebranche() === 1000, 'on reessaie chaque seconde : attendre 12 s de plus ne sert a rien');
+  passe(8000);
+  brancher(); ouvrirSock();
+  recevoir({ genre: 'maj', voulue: false }, true);
+  bonjour(t / 1000 - 3, { etat: '' });
+  dire(suiviMaj.phase === 'demarrage' && /se prépare/.test(dit()),
+       'l agent neuf repond : elle est revenue, pas encore prete');
+  bonjour(t / 1000 - 3);
+  dire(/à jour/.test(titre()) && /1\.62\.0/.test(titre()) && duree() === 'en 8 s',
+       'prete, la page le dit, avec la version et la duree : ' + titre() + ' ' + duree());
+  passe(DELAI_MAJ_FINIE + 1000);
+  dire(bande.hidden && !suiviMaj, 'puis elle se tait toute seule');
+
+  depart(); lancerMiseAJour(); maj({ attend: '' }); fermerSock(1006); passe(MAJ_COUPURE_MAX + 1000);
+  dire(/ratée/.test(titre()) && /rien n.est perdu/.test(dit()),
+       'jamais revenue : elle le dit, au lieu de tourner sans fin');
+  brancher(); ouvrirSock(); bonjour(t / 1000 - 3);
+  dire(/à jour/.test(titre()), 'et si elle revient quand meme, l echec est dementi');
+
+  depart(); lancerMiseAJour(); passe(MAJ_SILENCE + 1000);
+  dire(/ratée/.test(titre()) && /pas répondu/.test(dit()), 'personne ne repond a la demande : ça se dit');
+
+  depart(); lancerMiseAJour(); maj({ attend: 'tour' });
+  recevoir({ genre: 'maj', voulue: false, echec: 'la relance n a pas pu etre programmee' });
+  dire(/ratée/.test(titre()) && /programmee/.test(dit()), 'un refus arrive avec sa raison');
+  depart(); lancerMiseAJour(); maj({ attend: 'tour' });
+  recevoir({ genre: 'maj', voulue: false, echec: '' });
+  dire(bande.hidden, 'annulee, le bandeau s en va sans crier a l echec');
+
+  depart(); maj({ voulue: true, attend: undefined });
+  dire(!bande.hidden && !boutons(),
+       'un agent d avant cette version est suivi aussi, sans bouton qu il ne comprendrait pas');
+  debutTravail = t; passe(1000);
+  dire(suiviMaj.phase === 'attente', 'avec lui, la page devine seule qu un tour la retient');
+  debutTravail = null; passe(1000);
+  dire(suiviMaj.phase === 'fermeture', 'et que le tour est fini : la coupure ne la surprendra pas');
+  depart(); lancerMiseAJour(); maj({ attend: 'tour' });
+  brancher(); ouvrirSock(); recevoir({ genre: 'maj', voulue: false }, true); bonjour(t / 1000 - 4000);
+  dire(bande.hidden, 'faite il y a une heure pendant mon absence : rien a raconter');
+
+  depart(); lancerMiseAJour();
+  dire(JSON.parse(localStorage.getItem(CLE_MAJ)).phase === 'attente',
+       'recharger la page ne fait pas oublier qu elle est demandee');
+  poserSuivi(null);
+  dire(localStorage.getItem(CLE_MAJ) === null, 'et rien ne traine une fois finie');
+  Date.now = vraiTemps;
+  dernierPouls = vraiTemps(); echecs = 0; coupeDepuis = 0; majVoulue = false;
+  debutTravail = debutAvant;
+  sockets.length = 0; brancher(); ouvrirSock();
+}
+
 function testerJointesVues() {
   flux.innerHTML = '';
   recevoir({ genre: 'toi', texte: 'regarde ces deux captures',
@@ -5822,6 +5951,7 @@ function testerGestesBarre() {
       .then(testerGestesBarre)
       .then(testerEcoutees)
       .then(testerVersionEnService)
+      .then(testerSuiviMaj)
       .then(testerRecit)
       .catch(e => { console.error('  ECHEC asynchrone : ' + (e && e.stack || e)); ok = false; })
       .then(() => {

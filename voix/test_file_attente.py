@@ -96,6 +96,13 @@ def agent_nu(occupe=False, mur=False, sess=None, sid="sess-file"):
     v._attend_reponse = None
     v.vus = []
     v._voir = lambda genre, **d: v.vus.append((genre, d))
+    # Le vrai script fermerait la conversation d'ou l'on lance ces tests.
+    v.lanceur, v.lanceur_rend = [], (0, "")
+
+    async def lanceur(*options):
+        v.lanceur.append(options)
+        return v.lanceur_rend
+    v._maj_lanceur = lanceur
     return v
 
 
@@ -564,8 +571,11 @@ async def ti_maj_devant_la_file():
     dire(v._maj_voulue is False and v._session_directe.envoyes
          == [("après la mise à jour", "text")],
          "personne n'est venu fermer : la file repart, elle n'attend pas pour toujours")
-    dire(etats(v, "erreur") and etats(v, "maj")[-1]["voulue"] is False,
+    dire(etats(v, "erreur") and etats(v, "maj")[-1]["voulue"] is False
+         and "pas eu lieu" in etats(v, "maj")[-1]["echec"],
          "et la page dit que la mise à jour n'a pas eu lieu")
+    dire(v.lanceur == [("--annuler",)],
+         "le script est arrêté d'abord : elle n'arrivera pas plus tard, par surprise")
 
     class Tableau:
         etat = {"fond": json.dumps({"taches": [{"id": "t", "quoi": "la suite de tests"}]})}
@@ -576,6 +586,52 @@ async def ti_maj_devant_la_file():
     v._maj_voulue = True
     dire(await v.file_partir() is True,
          "un travail de fond retient la mise à jour, pas la file : elle continue sans elle")
+
+
+async def ti_maj_dit_ce_qui_la_retient():
+    # 28 décembre 2026 : « semble ne pas marcher, zéro info pour voir l'avancement ». Une tâche
+    # de fond la retenait, et la page n'affichait que « en cours… ».
+    print("\n=== TI : la mise à jour dit ce qui la retient, et s'annule ===")
+
+    class Tableau:
+        etat = {}
+
+    v = agent_nu(occupe=True, sid="maj-dit")
+    v.MAJ_CADENCE_S, v.tableau = 0.01, Tableau()
+    v.maj_demander()
+    dit = etats(v, "maj")[-1]
+    dire(dit["attend"] == "tour" and abs(dit["depuis"] - time.time()) < 5,
+         "elle attend la fin du tour, et depuis quand")
+    await asyncio.sleep(0.08)
+    dire(len(etats(v, "maj")) == 1, "tant que rien ne change, elle ne se répète pas")
+    v.worker.occupe = False
+    Tableau.etat = {"fond": json.dumps({"taches": [
+        {"id": "t", "nom": "Bash", "cible": "la suite de tests"}]})}
+    await asyncio.sleep(0.05)
+    dit = etats(v, "maj")[-1]
+    dire(dit["attend"] == "fond" and dit["quoi"] == "la suite de tests",
+         "puis elle nomme le travail de fond qui la retient")
+    Tableau.etat = {}
+    await asyncio.sleep(0.05)
+    dire(etats(v, "maj")[-1]["attend"] == "", "puis plus rien ne la retient")
+    v.worker.en_pause = True
+    await asyncio.sleep(0.05)
+    dire(etats(v, "maj")[-1]["attend"] == "quota", "un quota plein se dit aussi")
+    v.worker.en_pause = False
+
+    v.lanceur_rend = (1, "trop tard : la conversation est déjà en train de se rouvrir")
+    await v.maj_annuler()
+    dire(v._maj_voulue is True and "trop tard" in etats(v, "ordre")[-1]["texte"],
+         "la fermeture commencée, « annuler » dit que c'est trop tard au lieu de mentir")
+    v.lanceur_rend = (0, "")
+    v.worker.occupe = True
+    v.file_ajouter("la suite")
+    v.worker.occupe = False
+    await v.maj_annuler()
+    dire(etats(v, "maj")[-1]["voulue"] is False and etats(v, "maj")[-1]["echec"] == "",
+         "annulée, elle ne passe pas pour une panne")
+    dire(v._session_directe.envoyes == [("la suite", "text")],
+         "et ce qui attendait derrière elle repart tout de suite")
 
 
 async def tf_mettre_a_jour_pendant_un_tour():
@@ -709,6 +765,7 @@ async def principal():
     await ti_question_gardee()
     await ti_longue_fermeture()
     await ti_maj_devant_la_file()
+    await ti_maj_dit_ce_qui_la_retient()
     await tf_mettre_a_jour_pendant_un_tour()
     await ti_ma_ligne_dans_le_fil()
     await ti_relu_au_retour()

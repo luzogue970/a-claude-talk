@@ -354,6 +354,10 @@ class Tableau:
         # Sur une conversation longue, une page ouverte ensuite se retrouvait sans panneau de
         # configuration et avec des selecteurs VIDES.
         self.etat: dict[str, str] = {}
+        # De quel PROCESSUS viennent ces numeros. Ils repartent de 1 a chaque agent : une page
+        # restee ouverte pendant une mise a jour prenait tout ce que disait le nouveau pour du
+        # deja-vu, et restait muette jusqu'a ce qu'on la recharge (28 decembre 2026).
+        self.serie = os.urandom(6).hex()
 
     # --- publication ---------------------------------------------------------
     def vider(self):
@@ -1271,7 +1275,7 @@ class Tableau:
             # evenement glisse au milieu en montrerait une moitie.
             async with plume:
                 for charge in list(self.etat.values()):
-                    await ws.send_str(f'{{"genre": "_etat", "evenement": {charge}}}')
+                    await ws.send_str(f'{{"genre": "_etat", "serie": "{self.serie}", "evenement": {charge}}}')
 
             passe = list(self.histoire)
             # Le filet : si le flux garde en memoire a perdu l'echange en cours — fenetre
@@ -1285,7 +1289,8 @@ class Tableau:
                 # d'un rejeu de trois mille lignes — l'attente qui la faisait jeter la socket.
                 async with plume:
                     await ws.send_str(json.dumps(
-                        {"genre": "_histoire", "evenements": passe[i:i + 200]},
+                        {"genre": "_histoire", "serie": self.serie,
+                         "evenements": passe[i:i + 200]},
                         ensure_ascii=False, default=str,
                     ))
             # Le mot de la fin de la reprise. La page savait qu'elle etait rebranchee, elle ne
@@ -1990,6 +1995,33 @@ h1{font-size:14px;margin:0;font-weight:650;letter-spacing:.02em;
 #l-actions button.premier{border-color:var(--voix);color:var(--voix)}
 #l-actions button[disabled]{opacity:.55;cursor:default}
 @keyframes battre{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* La mise a jour, suivie de l'appui jusqu'au retour. Elle ne se disait qu'au fond d'un
+   panneau ferme : « en cours », sans etape, sans duree, sans raison d'attendre. */
+#maj-bande{align-self:stretch;box-sizing:border-box;display:flex;flex-direction:column;gap:7px;
+  background:var(--carte);border:1px solid var(--bord);border-left:3px solid var(--voix);
+  border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;color:var(--texte)}
+#maj-bande[hidden]{display:none}
+#maj-bande.majb-finie{border-left-color:var(--accent)}
+#maj-bande.majb-echec{border-color:var(--erreur);border-left-color:var(--erreur)}
+.majb-tete{display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+.majb-tete strong{font-size:14px;min-width:0;overflow-wrap:anywhere}
+#majb-duree{flex:none;color:var(--faible);font-variant-numeric:tabular-nums}
+#majb-etapes{display:flex;gap:6px}
+#majb-etapes[hidden]{display:none}
+#majb-etapes span{flex:1 1 auto;padding-top:5px;border-top:3px solid var(--bord);
+  color:var(--faible);white-space:nowrap}
+#majb-etapes span.majb-faite{border-top-color:var(--accent)}
+#majb-etapes span.majb-ici{border-top-color:var(--voix);color:var(--texte);font-weight:600;
+  animation:battre 1.6s ease-in-out infinite}
+#majb-dit{color:var(--faible);overflow-wrap:anywhere}
+#majb-actions{display:flex;flex-wrap:wrap;gap:8px}
+#majb-actions:empty{display:none}
+#majb-actions button{font:600 13px system-ui,sans-serif;min-height:40px;padding:0 16px;
+  border-radius:999px;border:1px solid var(--bord);background:var(--fond);
+  color:var(--texte);cursor:pointer}
+#majb-actions button.premier{border-color:var(--voix);color:var(--voix)}
+#majb-actions button[disabled]{opacity:.55;cursor:default}
 
 #note-barre{align-self:flex-end;
   display:flex;gap:7px;align-items:center;background:var(--carte);
@@ -3482,6 +3514,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
       <div id="l-cause"></div>
       <div id="l-actions"></div>
     </div>
+    <div id="maj-bande" role="status" hidden>
+      <div class="majb-tete"><strong id="majb-titre"></strong><span id="majb-duree"></span></div>
+      <div id="majb-etapes"></div>
+      <div id="majb-dit"></div>
+      <div id="majb-actions"></div>
+    </div>
     <div id="cogitation" hidden>
       <span class="spin"></span>
       <span id="cogite-mesure">envoyé…</span>
@@ -3747,6 +3785,19 @@ let vuJusqua = 0;
 // les autres états ne font que régler des panneaux, et se rejouent sans risque.
 const etatsRejoues = new Set();
 const ETATS_EN_LIGNE = new Set(["config", "session"]);
+// Les numeros n'ont de sens que chez l'agent qui les donne, et un agent neuf repart de 1. Sans
+// ce reperage, une page restee ouverte pendant une mise a jour ignorait TOUT ce que le nouveau
+// disait. Il rejoue la conversation entiere : on repart donc d'un flux vide, sinon elle
+// s'afficherait deux fois. La barre de saisie, elle, ne bouge pas.
+let serieConnue = "";
+function suivreSerie(serie) {
+  if (!serie || serie === serieConnue) return;
+  serieConnue = serie;
+  if (!vuJusqua && !etatsRejoues.size) return;      // premiere liaison : rien a oublier
+  vuJusqua = 0;
+  etatsRejoues.clear();
+  oublierFlux();
+}
 function dejaVu(e) {
   if (typeof e.n !== "number") return false;   // événement d'une version sans numéro
   if (etatsRejoues.has(e.n)) return true;
@@ -5430,6 +5481,11 @@ function __action(zone, libelle, premier, surClic, inactif) {
 function majPanneauLiaison() {
   const p = __panneau();
   if (!p) return;
+  // La coupure est voulue, et le bandeau de la mise a jour la raconte deja.
+  if (majCoupe() || (suiviMaj && suiviMaj.phase === "echec" && suiviMaj.coupee)) {
+    p.hidden = true;
+    return;
+  }
   const dure = coupeDepuis ? Date.now() - coupeDepuis : 0;
   // Rien a dire : la liaison tient, ou la coupure est trop jeune pour etre autre chose
   // qu'un aller-retour. Une relance en cours, elle, se montre tout de suite — c'est une
@@ -6812,6 +6868,16 @@ if (btnQRouvrir) btnQRouvrir.onclick = () => { qReplie = false; majQuestionnaire
 // ws.onmessage, pour deux raisons : le routage est la partie la plus facile a casser en
 // ajoutant un genre, et un harnais qui appelle `ajouter()` directement ne le traverse pas —
 // c'est ainsi qu'un apercu montrait des selecteurs vides en croyant montrer l'application.
+function oublierFlux() {
+  flux.textContent = "";
+  actions = 0; jetons = 0;
+  nouveauTour();
+  idReponse = null; texteReponse = "";
+  lignesVoix.clear();
+  lignesRid.clear(); enSuspens = null; ligneLue = null; tourOuvert = false;
+  lesActions.clear(); blocsDelegues.clear(); blocOuvert = null; actionsTour = 0;
+  majCompteurs();
+}
 function recevoir(e, etat = false) {
     if (e.genre === "_histoire") {
       // L'état du micro se relit sur TOUTE l'histoire, y compris la partie déjà affichée :
@@ -6885,9 +6951,7 @@ function recevoir(e, etat = false) {
       // Changer de conversation ne doit pas empiler deux conversations dans le même flux :
       // on ne saurait plus laquelle on lit, et les compteurs additionneraient les deux.
       // Le rejeu de la nouvelle arrive juste après.
-      flux.textContent = "";
-      actions = 0; jetons = 0;
-      nouveauTour();
+      oublierFlux();
       // Et tout ce qui se lisait. Le haut-parleur de la barre lit `texteReponse`, qui n'est
       // reecrit que par un debrief parle NEUF : une conversation reprise n'en produit aucun
       // avant le tour suivant, et le bouton lisait donc la derniere reponse de celle qu'on
@@ -6896,11 +6960,6 @@ function recevoir(e, etat = false) {
       // L'agent vide sa file en changeant de conversation — il le republie, mais le bandeau
       // ne doit pas survivre une seconde de plus à la conversation qui le portait.
       file = []; fileBlocage = ""; majFile();
-      idReponse = null; texteReponse = "";
-      lignesVoix.clear();
-      lignesRid.clear(); enSuspens = null; ligneLue = null; tourOuvert = false;
-      lesActions.clear(); blocsDelegues.clear(); blocOuvert = null; actionsTour = 0;
-      majCompteurs();
       // La barre aussi, et sans condition : ce qu'elle porte appartient à la conversation
       // qu'on quitte. Le garder l'enverrait à la suivante, qui n'a rien demandé — c'est la
       // même famille de bug que le texte déjà envoyé qui réapparaît.
@@ -7041,6 +7100,7 @@ function recevoir(e, etat = false) {
     }
     if (e.genre === "maj") {
       majVoulue = !!e.voulue;
+      suivreMaj(e, etat);
       majDeploiement(deploie);
       return;
     }
@@ -9827,7 +9887,199 @@ let majVoulue = false;
 // file comprise, et seulement quand elle a fini : l'agent repond par l'etat « maj ».
 function lancerMiseAJour(bouton) {
   if (bouton) { bouton.disabled = true; bouton.textContent = "mise à jour demandée…"; }
+  // Le bandeau AVANT la reponse de l'agent : un appui sans effet visible se refait.
+  poserSuivi({ phase: "attente", t0: Date.now(), agent: (deploie && deploie.depuis) || 0,
+               vers: (deploie && deploie.version_disque) || "", recu: false });
+  const p = document.getElementById("choix-deploie");
+  if (p) p.hidden = true;
   envoyerCmd({ cmd: "redeployer" });
+}
+
+// --- suivre la mise a jour, de l'appui jusqu'au retour -----------------------------------
+// « Semble ne pas marcher, être longue, zéro info pour voir l'avancement » (28 decembre
+// 2026). L'agent ne peut pas raconter sa propre fin : il est ferme au milieu. C'est donc la
+// PAGE qui tient le recit, et elle reconnait l'agent neuf a sa date de demarrage.
+//
+//   attente    — le travail en cours finit d'abord (`attend` dit lequel)
+//   fermeture  — plus rien ne retient, le script ferme
+//   coupee     — la liaison est tombee, et c'est prevu
+//   demarrage  — l'agent neuf repond, sa session se prepare
+//   finie, echec
+//
+// Garde dans le telephone, par conversation : elles partagent toutes la meme origine.
+const CLE_MAJ = "maj-suivie:" + (location.pathname || "/");
+const MAJ_SILENCE = 12000;       // sans accuse de reception, l'agent n'a pas entendu
+const MAJ_COUPURE_MAX = 90000;   // il en faut une dizaine de secondes ; au-dela, c'est rate
+const MAJ_RELANCE = 1000;        // on sait que ça revient : pas d'attente qui s'allonge
+let DELAI_MAJ_FINIE = 6000;
+let suiviMaj = null, minuterieMaj = null, dernierTicMaj = 0;
+try {
+  suiviMaj = JSON.parse(localStorage.getItem(CLE_MAJ) || "null");
+  // La page vient de se recharger pour prendre le code neuf : dire « à jour » maintenant.
+  if (suiviMaj && suiviMaj.phase === "finie") suiviMaj.tFin = Date.now();
+} catch (_) { suiviMaj = null; }
+
+const majCoupe = () => !!suiviMaj && ["coupee", "demarrage"].includes(suiviMaj.phase);
+
+function poserSuivi(s) {
+  suiviMaj = s;
+  try {
+    if (s) localStorage.setItem(CLE_MAJ, JSON.stringify(s));
+    else localStorage.removeItem(CLE_MAJ);
+  } catch (_) {}
+  clearInterval(minuterieMaj);
+  minuterieMaj = s ? setInterval(ticMaj, 500) : null;
+  dernierTicMaj = Date.now();
+  dessinerMaj();
+}
+function phaserMaj(phase, plus) {
+  if (!suiviMaj) return;
+  const s = { ...suiviMaj, ...plus, phase };
+  // Le chronometre de la mise a jour elle-meme part quand plus rien ne la retient : vingt
+  // minutes de tour ne sont pas vingt minutes de mise a jour.
+  if (phase === "attente") s.tActe = 0;
+  else if (!s.tActe) s.tActe = Date.now();
+  poserSuivi(s);
+}
+
+const attenteDevinee = () => debutTravail != null ? "tour" : tachesFond.length ? "fond" : "";
+
+// Ce que l'agent dit d'elle. `rejoue` : un etat redonne a la reconnexion — il peut venir de
+// l'agent NEUF, qui n'a rien de demande ; seul le bonjour, qui le date, permet de trancher.
+function suivreMaj(e, rejoue) {
+  if (!e.voulue) {
+    if (!suiviMaj || rejoue || majCoupe() || suiviMaj.phase === "finie") return;
+    if (e.echec) phaserMaj("echec", { pourquoi: e.echec });
+    else poserSuivi(null);
+    return;
+  }
+  if (!suiviMaj || suiviMaj.phase === "finie" || suiviMaj.phase === "echec") {
+    suiviMaj = { t0: e.depuis ? e.depuis * 1000 : Date.now(),
+                 agent: (deploie && deploie.depuis) || 0,
+                 vers: (deploie && deploie.version_disque) || "" };
+  }
+  // Un agent d'avant cette version ne dit pas ce qui le retient, et ne sait pas annuler.
+  const dit = typeof e.attend === "string";
+  const attend = dit ? e.attend : attenteDevinee();
+  phaserMaj(attend ? "attente" : "fermeture",
+            { recu: true, attend, quoi: e.quoi || "", annulable: dit });
+}
+
+// Le bonjour ou le pouls datent l'agent : le meme, ou celui d'apres ?
+function suivreAgent(d, bonjour) {
+  const s = suiviMaj, dep = d && d.deploiement;
+  if (!s || s.phase === "finie" || !dep || !dep.depuis) return;
+  if (!s.agent) { s.agent = dep.depuis; s.vers = s.vers || dep.version_disque || ""; }
+  if (Math.abs(dep.depuis - s.agent) > 1) {
+    // Revenu longtemps apres : elle s'est faite sans nous, il n'y a plus rien a raconter.
+    if (Date.now() - dep.depuis * 1000 > 600000) { poserSuivi(null); return; }
+    if (s.phase !== "demarrage") phaserMaj("demarrage", { vers: dep.version, page: d.version, tCoupe: Date.now() });
+    ticMaj();
+    return;
+  }
+  if (!bonjour || s.phase === "echec") return;
+  if (!majVoulue && s.recu) poserSuivi(null);          // annulee pendant qu'on etait parti
+  else if (majCoupe()) phaserMaj(s.attend ? "attente" : "fermeture");   // simple hoquet
+}
+
+function ticMaj() {
+  const s = suiviMaj;
+  if (!s) return;
+  // Un telephone en veille gele la page : ce temps-la n'est pas du temps d'attente.
+  const gel = Date.now() - dernierTicMaj;
+  dernierTicMaj = Date.now();
+  if (gel > 5000 && s.tCoupe) s.tCoupe += gel;
+  if (s.phase === "attente" && !s.recu && liaisonSaine() && Date.now() - s.t0 > MAJ_SILENCE) {
+    phaserMaj("echec", { pourquoi: "la conversation n'a pas répondu à la demande" });
+    return;
+  }
+  if (s.recu && !s.annulable && (s.phase === "attente" || s.phase === "fermeture")
+      && attenteDevinee() !== s.attend) {
+    const attend = attenteDevinee();
+    phaserMaj(attend ? "attente" : "fermeture", { attend });
+    return;
+  }
+  if (majCoupe() && Date.now() - s.tCoupe > MAJ_COUPURE_MAX) {
+    phaserMaj("echec", { coupee: !liaisonSaine(), pourquoi: "la conversation ne s'est pas "
+      + "rouverte — rien n'est perdu, son historique est sur le disque" });
+    return;
+  }
+  if (s.phase === "demarrage" && etatRecu && liaisonSaine()
+      && document.visibilityState !== "hidden") {
+    phaserMaj("finie", { tFin: Date.now(), dure: Date.now() - s.tActe });
+    // L'agent est neuf, mais CETTE page est encore l'ancienne : sans la relire, ce qu'on
+    // vient de mettre a jour ne se voit pas. Jamais s'il y a quelque chose a perdre.
+    if (VERSION_CONNUE && s.page && String(s.page) !== MA_VERSION && peutRecharger()
+        && !jointes.length && !vocalEnCours && !ouvertureVocal) {
+      setTimeout(() => { try { location.reload(); } catch (_) {} }, 400);
+    }
+    return;
+  }
+  if (s.phase === "finie" && Date.now() - s.tFin > DELAI_MAJ_FINIE) { poserSuivi(null); return; }
+  dessinerMaj();
+}
+
+function dureeMaj(ms) {
+  const n = Math.max(0, Math.round(ms / 1000));
+  return n < 60 ? n + " s" : Math.floor(n / 60) + " min" + (n < 600 ? " " + (n % 60) + " s" : "");
+}
+function motAttenteMaj(s) {
+  if (!s.recu) return "demande envoyée…";
+  if (s.attend === "quota") return "le quota est plein : elle se fera après la reprise de la tâche en pause.";
+  if (s.attend === "fond") {
+    return "elle attend un travail en arrière-plan" + (s.quoi ? " : " + s.quoi : "")
+      + ". S'il ne bouge plus pendant dix minutes, elle passe quand même.";
+  }
+  return "elle se fera dès que Claude aura fini ce tour. Rien n'est coupé.";
+}
+const ETAPES_MAJ = ["Fin du travail", "Fermeture", "Réouverture", "À jour"];
+let majDessin = "";
+function dessinerMaj() {
+  const z = document.getElementById("maj-bande");
+  if (!z) return;
+  const s = suiviMaj;
+  z.hidden = !s;
+  if (!s) { majDessin = ""; return; }
+  const vers = s.vers && s.vers !== "?" ? " v" + s.vers : "";
+  const fini = s.phase === "finie", rate = s.phase === "echec";
+  document.getElementById("majb-duree").textContent = rate ? ""
+    : fini ? (s.tActe ? "en " + dureeMaj(s.dure) : "")
+    : dureeMaj(Date.now() - (s.tActe || s.t0));
+  // Le reste ne se refait que s'il change : reconstruire un bouton deux fois par seconde le
+  // retire de sous le doigt.
+  const cle = JSON.stringify([s.phase, s.recu, s.attend, s.quoi, vers, s.pourquoi, s.annule]);
+  if (cle === majDessin) return;
+  majDessin = cle;
+  z.className = fini ? "majb-finie" : rate ? "majb-echec" : "";
+  document.getElementById("majb-titre").textContent = fini ? "Conversation à jour" + (vers && " ·" + vers)
+    : rate ? "Mise à jour ratée" : "Mise à jour" + (vers && " vers" + vers);
+  document.getElementById("majb-dit").textContent = {
+    attente: motAttenteMaj(s),
+    fermeture: "la conversation se ferme. Tout est gardé.",
+    coupee: "elle se rouvre sur le nouveau code, en général en une dizaine de secondes.",
+    demarrage: "elle est revenue, Claude se prépare.",
+    finie: "", echec: s.pourquoi || "",
+  }[s.phase];
+  const ici = { attente: 0, fermeture: 1, coupee: 2, demarrage: 2 }[s.phase];
+  const etapes = document.getElementById("majb-etapes");
+  etapes.hidden = fini || rate;
+  etapes.innerHTML = ETAPES_MAJ.map((mot, i) => '<span class="'
+    + (i < ici ? "majb-faite" : i === ici ? "majb-ici" : "") + '">' + mot + "</span>").join("");
+  const zone = document.getElementById("majb-actions");
+  zone.textContent = "";
+  if (s.phase === "attente" && s.annulable) {
+    __action(zone, s.annule ? "annulation…" : "Annuler", false, () => {
+      poserSuivi({ ...suiviMaj, annule: true });
+      envoyerCmd({ cmd: "annuler_maj" });
+    }, s.annule);
+  }
+  if (rate) {
+    if (s.coupee && sousTableau()) {
+      __action(zone, "Rouvrir la conversation", true,
+               () => { poserSuivi(null); rouvrirConversation(); });
+    } else if (!s.coupee) __action(zone, "Réessayer", true, () => lancerMiseAJour());
+    __action(zone, "Fermer", false, () => poserSuivi(null));
+  }
 }
 
 // Quand ce qui tourne a ete mis en service, sous deux formes : l'age, qui dit si c'est
@@ -9907,8 +10159,12 @@ function dessinerDeploiement() {
   if (!d.a_jour) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "maj";
+    const attend = suiviMaj && suiviMaj.annulable && suiviMaj.phase === "attente" ? suiviMaj.attend : "";
     b.textContent = majVoulue
-      ? (debutTravail != null ? "mise à jour à la fin de ce tour" : "mise à jour en cours…")
+      ? (attend === "fond" ? "elle attend l'arrière-plan"
+         : attend === "quota" ? "elle attend le retour du quota"
+         : attend || debutTravail != null ? "mise à jour à la fin de ce tour"
+         : "mise à jour en cours…")
       : "⟳ mettre à jour";
     b.disabled = majVoulue;
     b.title = "reprendre cette conversation sur la v" + d.version_disque
@@ -10030,7 +10286,7 @@ let DELAI_OUVERTURE = 8000;
 // hors couverture ne reconnecte rien et vide la batterie ; l'ecart laisse aussi le temps a un
 // agent qui redemarre de rouvrir son port.
 const ATTENTES = [800, 1500, 3000, 5000, 8000, 12000, 20000];
-const attenteRebranche = () => ATTENTES[Math.min(echecs, ATTENTES.length - 1)];
+const attenteRebranche = () => majCoupe() ? MAJ_RELANCE : ATTENTES[Math.min(echecs, ATTENTES.length - 1)];
 
 // Recaler l'affichage sur ce que le SERVEUR dit, pouls ou bonjour. Un champ `etat` vide
 // n'est pas une absence d'information : il dit que l'agent n'a pas encore publie d'etat,
@@ -10175,6 +10431,15 @@ function direLiaison() {
     el.title = "l'appareil n'a pas de réseau. " + motDuServeur();
     return;
   }
+  // Coupee parce qu'on l'a demande : « déconnecté · 5 s » ferait croire a une panne.
+  if (majCoupe()) {
+    el.textContent = "mise à jour…";
+    el.className = "e-reprise vif";
+    el.title = "la conversation se rouvre sur le nouveau code";
+    champ.placeholder = "mise à jour — ça partira";
+    majDiagnostic();
+    return;
+  }
   const reste = Math.max(0, Math.ceil((prochaineTentative - Date.now()) / 1000));
   // « deconnecte » reste reserve a l'echec repete : une coupure d'une seconde annoncee comme
   // une panne fait chercher un bug la ou il n'y a qu'un aller-retour.
@@ -10264,7 +10529,7 @@ function programmerRebranche() {
   // compte, et elle coute deux cents octets. L'attendre trois echecs, c'est-a-dire une
   // dizaine de secondes de plus, n'economisait rien et laissait la page dire « reconnexion »
   // sans savoir si quelqu'un ecoutait encore en face.
-  if (echecs >= 2) diagnostiquerPanne();
+  if (echecs >= 2 && !majCoupe()) diagnostiquerPanne();
   const delai = attenteRebranche();
   prochaineTentative = Date.now() + delai;
   reconnexionPrevue = true;
@@ -10522,6 +10787,7 @@ function brancher() {
       // prochain tour.
       recalerEtatAgent(d);
       recalerFond(d);
+      suivreAgent(d, false);
       majDeploiement(d.deploiement); return;
     }
     if (d.genre === "_bonjour") {
@@ -10535,6 +10801,8 @@ function brancher() {
       // Apres le rejeu, pas avant : c'est lui qui vient de reposer les taches de fond que
       // le serveur garde en etat, et c'est donc maintenant que les deux comptes se comparent.
       recalerFond(d);
+      const enSuivi = !!suiviMaj;      // le bandeau dit deja le retour
+      suivreAgent(d, true);
       majDeploiement(d.deploiement);
       // Le rejeu RALLUME les indicateurs du passe, et c'est la source la plus visible de
       // « ça tourne alors que rien ne tourne ». L'historique renvoyé contient les lignes
@@ -10570,7 +10838,7 @@ function brancher() {
       if (perdus) noteBarre(`rebranché — ${perdus} message${perdus > 1 ? "s" : ""} renvoyé${perdus > 1 ? "s" : ""}`, true);
       // Ce qu'on vient de retrouver, dit une fois. Le silence d'apres-reconnexion laissait
       // croire que la page repartait de zero alors qu'elle rejouait cent lignes.
-      else if (d.rejoue) {
+      else if (d.rejoue && !enSuivi) {
         noteBarre(d.travail
           ? `rebranché — ${d.rejoue} lignes retrouvées, un tour est en cours`
           : `rebranché — ${d.rejoue} lignes retrouvées`);
@@ -10579,6 +10847,7 @@ function brancher() {
     }
     // L'état arrive dans une enveloppe pour être distingué du flux, mais il traverse le même
     // routage : un second chemin aurait fini par diverger.
+    suivreSerie(d.serie);
     if (d.genre === "_etat") { recevoir(d.evenement, true); return; }
     recevoir(d);
   };
@@ -10590,6 +10859,8 @@ function brancher() {
     minuterieOuverture = null;
     clearTimeout(minuterieBonjour);
     minuterieBonjour = null;
+    if (suiviMaj && suiviMaj.phase === "fermeture") phaserMaj("coupee", { tCoupe: Date.now() });
+    else if (suiviMaj && suiviMaj.phase === "demarrage") suiviMaj.phase = "coupee";
     majEnvoyer();
     toutClore("connexion perdue");
     // Le compteur du tour s'arrete ici : il mesurait depuis l'horloge locale, donc il
@@ -10643,6 +10914,7 @@ if (__entete && typeof addEventListener === "function") {
 
 brancher();
 brancherDeploiement();
+if (suiviMaj) poserSuivi(suiviMaj);
 surveillerLiaison();
 
 // --- « suivre » : le bouton qui ramene en bas ---------------------------------------------

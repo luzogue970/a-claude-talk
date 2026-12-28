@@ -240,6 +240,20 @@ setTimeout(async () => {
         lia.querySelector("#l-actions").innerHTML = "";
         lia.hidden = true;
       }
+      // La mise a jour, dans son etat le plus charge : une tache de fond au nom long.
+      const mb = document.getElementById("maj-bande");
+      if (mb && typeof poserSuivi === "function") {
+        poserSuivi({ phase: "attente", t0: Date.now() - 754000, agent: 1, vers: "1.162.10",
+          recu: true, annulable: true, attend: "fond",
+          quoi: "relire toutes les captures du rendu et refaire la suite complete" });
+        const police = e => parseFloat(getComputedStyle(e).fontSize);
+        releve.majBande = { boite: r(mb), barre: r(document.getElementById("saisie-barre")),
+          etapes: [...mb.querySelectorAll("#majb-etapes span")].map(r),
+          polices: [...mb.querySelectorAll("strong,span,#majb-dit,button")].map(police),
+          bouton: r(mb.querySelector("#majb-actions button")) };
+        poserSuivi(null);
+        releve.majBande.apres = mb.getBoundingClientRect().height;
+      }
       cog.hidden = att.hidden = nb.hidden = true;
     }
   }
@@ -1445,6 +1459,22 @@ if (r.pile) {
 // Il remplace un texte de placeholder : celui-ci ne pouvait rien casser — et ne se lisait pas
 // non plus. Le panneau, lui, est pleine largeur et porte des boutons ; s'il deborde ou passe
 // sous la barre de saisie, l'information qu'on vient de rendre visible redevient inaccessible.
+//
+// Le bandeau de la mise a jour : c'est lui qu'on regarde pendant les dix secondes ou la
+// conversation est fermee. Quatre etapes sur une ligne, a 390 px comme au large.
+for (const [ou, p] of [["au large", r], ["au téléphone", rt]]) {
+  const m = p.majBande;
+  if (!m) { dire(false, `le bandeau de mise à jour se mesure ${ou}`); continue; }
+  dire(m.boite.l >= 0 && m.boite.d <= p.deborde.vue && m.boite.b <= m.barre.t + 1,
+       `${ou}, la mise à jour se suit dans l'écran, au-dessus de la barre de saisie (`
+       + `${m.boite.l}..${m.boite.d} pour ${p.deborde.vue} px)`);
+  dire(m.etapes.length === 4 && m.etapes.every(e => Math.abs(e.t - m.etapes[0].t) <= 1
+         && e.l >= m.boite.l && e.d <= m.boite.d),
+       `${ou}, ses quatre étapes tiennent sur une ligne`);
+  dire(Math.min(...m.polices) >= 13, `${ou}, tout s'y lit (${Math.min(...m.polices)} px)`);
+  dire(m.bouton.b - m.bouton.t >= 40, `${ou}, « Annuler » se touche (${m.bouton.b - m.bouton.t} px)`);
+  dire(m.apres === 0, `${ou}, une fois finie elle ne prend plus de place`);
+}
 if (r.liaison) {
   const { boite, boutons } = r.liaison;
   dire(boite.d <= r.deborde.vue && boite.l >= 0,

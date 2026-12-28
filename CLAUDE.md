@@ -365,6 +365,25 @@ suite : la file ne vivait qu'en mémoire, et rien ne l'a dit.
 - **Le fichier de port n'appartient qu'à l'agent dont c'est le port** : ce qu'une conversation
   lance hérite de `VOIX_UI_PORTFILE`, et ses tests y écrivaient le leur.
 
+## La page raconte la mise à jour, parce que l'agent meurt au milieu
+
+« Semble ne pas marcher, être longue, zéro info » (28 décembre 2026). Trois causes : la
+minuterie systemd a une précision d'une minute (29 s d'attente pour un délai de 3 s, sur dix
+secondes de vrai travail) ; rien ne disait ce qu'on attendait ; et surtout la page restée
+ouverte n'entendait plus rien du nouvel agent.
+
+- **Les numéros d'événements repartent de 1 à chaque agent.** La page les prenait pour du
+  déjà-vu et se taisait jusqu'au rechargement. `_etat` et `_histoire` portent donc `serie`,
+  l'identité du processus : elle change, la page repart d'un flux vide (`suivreSerie`), sans
+  toucher au brouillon.
+- **`maj` publie `voulue`, `attend` (`tour`, `fond`, `quota`, vide), `quoi`, `echec`,
+  `depuis`.** Un agent d'avant ne publie pas `attend` : la page le devine et ne propose pas
+  « Annuler », qu'il ne connaît pas.
+- **L'agent neuf se reconnaît à `deploiement.depuis`**, pas au retour de la liaison : un
+  simple hoquet réseau n'est pas une mise à jour faite.
+- **À la fin, la page se relit elle-même** si elle est l'ancienne — jamais avec un brouillon,
+  un vocal ou une photo en attente.
+
 ## Changer de modèle ou d'effort peut être REFUSÉ, et un refus se dit
 
 Les deux bascules parlent à l'autre bout, et l'autre bout peut dire non :

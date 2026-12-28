@@ -232,6 +232,9 @@ class Voix(Agent):
         # « Mettre a jour » a ete demande et attend que la conversation ait fini. La file
         # attend alors aussi : elle part apres, sur le code neuf.
         self._maj_voulue = False
+        self._maj_depuis = 0.0
+        self._maj_dit = ("", "")          # ce que la page sait deja de ce qui la retient
+        self._maj_verrou = asyncio.Lock()
         self._maj_veilleur: asyncio.Task | None = None
         # Quand la parole a ete entendue pour la derniere fois. Sert a la veille : micro
         # ouvert, l'audio part en continu vers le nuage, donc un micro oublie ouvert coute
@@ -924,10 +927,12 @@ class Voix(Agent):
     # d'une seconde et parfois le verrou du lanceur ; passe la minute, il a renonce, et une
     # file retenue pour lui attendrait pour toujours.
     MAJ_PATIENCE_S = 60.0
-    MAJ_CADENCE_S = 2.0
+    # Plus court que les deux releves du script, espaces d'une seconde : la page apprend que
+    # plus rien ne retient la mise a jour AVANT que la liaison tombe, et sait donc pourquoi.
+    MAJ_CADENCE_S = 0.5
 
-    def _fond_en_cours(self) -> bool:
-        """Du travail de fond tourne-t-il ? Lu comme le lit le script : dans /etat.json."""
+    def _fond(self) -> dict | None:
+        """Le travail de fond qui tourne, lu comme le lit le script : dans /etat.json."""
         etats = getattr(self.tableau, "etat", None) if getattr(self, "tableau", None) else None
         lus = {}
         for genre in ("fond", "agents"):
@@ -935,39 +940,101 @@ class Voix(Agent):
                 lus[genre] = json.loads((etats or {}).get(genre) or "{}")
             except (TypeError, ValueError):
                 pass
-        return resume_du_fond(lus) is not None
+        return resume_du_fond(lus)
+
+    def _fond_en_cours(self) -> bool:
+        return self._fond() is not None
+
+    def _maj_attend(self) -> tuple[str, str]:
+        """Ce qui retient la mise a jour, et son nom s'il en a un. Vide : plus rien."""
+        if self._en_pause():
+            return "quota", ""
+        if getattr(self.worker, "occupe", False):
+            return "tour", ""
+        fond = self._fond()
+        if fond:
+            noms = [t["cible"] or t["nom"] for t in fond["quoi"]] or [
+                a["fait"] or a["nom"] for a in fond["qui"]]
+            return "fond", ", ".join(noms[:2])
+        return "", ""
 
     def maj_demander(self):
         """« Mettre a jour » : des que la conversation a fini, et avant la file."""
+        if not self._maj_voulue:
+            self._maj_depuis = time.time()
         self._maj_voulue = True
         self._maj_publier()
         if not (self._maj_veilleur and not self._maj_veilleur.done()):
             self._maj_veilleur = asyncio.create_task(self._maj_veiller())
 
-    def _maj_publier(self):
-        self._voir("maj", voulue=self._maj_voulue)
+    def _maj_publier(self, echec: str = ""):
+        attend, quoi = self._maj_attend() if self._maj_voulue else ("", "")
+        self._maj_dit = (attend, quoi)
+        self._voir("maj", voulue=self._maj_voulue, attend=attend, quoi=quoi, echec=echec,
+                   depuis=self._maj_depuis if self._maj_voulue else 0.0)
         if self._file:
             self._file_publier()
+
+    async def _maj_lanceur(self, *options: str) -> tuple[int, str]:
+        """Parler au script qui ferme et rouvre. Un ordre a la fois : une annulation qui
+        doublerait la demande n'annulerait rien."""
+        projet = (os.path.basename(os.environ.get("VOIX_UI_PORTFILE", ""))
+                  .removeprefix("claude-talk-").removesuffix(".port"))
+        if not projet:
+            return 1, "impossible de savoir quelle session relancer (VOIX_UI_PORTFILE absent)"
+        async with self._maj_verrou:
+            try:
+                r = await asyncio.create_subprocess_exec(
+                    os.path.expanduser("~/.local/bin/claude-talk-redeployer"), *options, projet,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                sortie, _ = await r.communicate()
+            except OSError as e:
+                return 1, str(e)
+        return r.returncode, sortie.decode("utf-8", "replace").strip()[:200]
 
     async def maj_abandonner(self, pourquoi: str):
         """La mise a jour n'aura pas lieu : le dire, et rendre sa liberte a la file."""
         if not self._maj_voulue:
             return
         self._maj_voulue = False
-        self._maj_publier()
+        self._maj_publier(echec=pourquoi)
         self._voir("erreur", niveau="WARNING", source="deploiement", texte=pourquoi)
+        await self.file_partir()
+
+    async def maj_annuler(self):
+        """« Annuler » : possible tant que rien n'est ferme, et c'est le script qui le sait."""
+        if not self._maj_voulue:
+            self._maj_publier()
+            return
+        code, dit = await self._maj_lanceur("--annuler")
+        if code:
+            self._voir("ordre", texte="mise à jour non annulée : " + dit)
+            return
+        self._maj_voulue = False
+        self._maj_publier()
+        self._voir("ordre", texte="mise à jour annulée")
         await self.file_partir()
 
     async def _maj_veiller(self):
         calme = None
         while self._maj_voulue:
             await asyncio.sleep(self.MAJ_CADENCE_S)
-            if (getattr(self.worker, "occupe", False) or self._fond_en_cours()
-                    or self._en_pause()):
+            if not self._maj_voulue:
+                return
+            attend = self._maj_attend()
+            if attend != self._maj_dit:
+                self._maj_publier()
+            if attend[0]:
                 calme = None
                 continue
             calme = calme or time.monotonic()
             if time.monotonic() - calme >= self.MAJ_PATIENCE_S:
+                # Arreter le script AVANT de le dire. Annoncer « pas eu lieu » en le laissant
+                # courir la faisait arriver plus tard, au milieu d'autre chose.
+                code, dit = await self._maj_lanceur("--annuler")
+                if code and "trop tard" in dit:
+                    calme = None          # la fermeture a commence : elle vient
+                    continue
                 await self.maj_abandonner("la mise à jour n'a pas eu lieu — rien n'a été "
                                           "coupé, tu peux la redemander")
 
@@ -2980,29 +3047,18 @@ async def entrypoint(ctx: JobContext):
             # part a systemd, qui lui survit, et le script reprend l'identifiant de session
             # pour que le fil ne soit pas perdu. Le script attend que le tour et le fond
             # soient finis : rien n'est coupe, et la file, ecrite sur le disque, part apres.
-            projet = os.environ.get("VOIX_UI_PORTFILE", "")
-            projet = (os.path.basename(projet).removeprefix("claude-talk-")
-                      .removesuffix(".port")) if projet else ""
-            if not projet:
-                tableau.publier("erreur", niveau="WARNING", source="deploiement",
-                                texte="impossible de savoir quelle session relancer "
-                                      "(VOIX_UI_PORTFILE absent)")
-            else:
-                tableau.publier("ordre", texte=(
-                    "mise à jour programmée : elle attend la fin du travail en cours, sans "
-                    "rien couper. Ce qui est à la suite part juste après."
-                    if worker.occupe or agent._fond_en_cours() else
-                    "je relance la conversation sur le code écrit — elle revient dans "
-                    "quelques secondes."))
-                agent.maj_demander()
-                r = await asyncio.create_subprocess_exec(
-                    os.path.expanduser("~/.local/bin/claude-talk-redeployer"), projet,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-                sortie, _ = await r.communicate()
-                if r.returncode != 0:
-                    await agent.maj_abandonner(
-                        "la relance n'a pas pu être programmée : "
-                        + sortie.decode("utf-8", "replace").strip()[:200])
+            tableau.publier("ordre", texte=(
+                "mise à jour programmée : elle attend la fin du travail en cours, sans "
+                "rien couper. Ce qui est à la suite part juste après."
+                if worker.occupe or agent._fond_en_cours() else
+                "je relance la conversation sur le code écrit — elle revient dans "
+                "quelques secondes."))
+            agent.maj_demander()
+            code, dit = await agent._maj_lanceur()
+            if code:
+                await agent.maj_abandonner("la relance n'a pas pu être programmée : " + dit)
+        elif nom == "annuler_maj":
+            await agent.maj_annuler()
         elif nom == "compacter":
             message = await worker.compacter()
             if message:
