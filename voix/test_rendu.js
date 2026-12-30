@@ -746,6 +746,31 @@ setTimeout(async () => {
       await poser();
     }
     } catch (e) { releve.replie.panVersion = { err: String(e && e.message || e) }; }
+    // --- l interrupteur de la reprise automatique, dans son cas le plus long ----------
+    try {
+      const br = document.getElementById("reprise"), pr = document.getElementById("choix-reprise");
+      repriseAuto = { active: false, ici: false, generale: false };
+      majReprise();
+      if (pr.hidden) br.onclick({ stopPropagation() {} });
+      // Le panneau eclot a 97 % de sa taille : mesure en route, 44 px en font 43.
+      pr.style.animation = "none";
+      await poser();
+      const b = br.getBoundingClientRect(), p = pr.getBoundingClientRect();
+      const i = pr.querySelector(".inter").getBoundingClientRect();
+      const rail = pr.querySelector(".rail").getBoundingClientRect();
+      releve.replie.reprise = {
+        w: Math.round(b.width), h: Math.round(b.height), pw: Math.round(p.width),
+        px: Math.min(...[...pr.querySelectorAll("div,.lib")].map(
+          x => parseFloat(getComputedStyle(x).fontSize))),
+        deborde: Math.max(0, Math.ceil(p.right) - document.body.clientWidth)
+               + Math.max(0, -Math.floor(p.left)) + Math.max(0, Math.ceil(rail.right - p.right)),
+        interH: Math.round(i.height),
+      };
+      pr.hidden = true;
+      repriseAuto = { active: true, ici: true, generale: true };
+      majReprise();
+      await poser();
+    } catch (e) { releve.replie.reprise = { err: String(e && e.message || e) }; }
     // Ce que l en-tete prend vraiment, le jour ou la version a du retard : c est l etat ou la
     // fleche de retour gardait une ligne pour elle seule.
     majDeploiement({ version: "1.62.0", version_disque: "1.62.1", commit: "abc12345",
@@ -1709,6 +1734,17 @@ for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) 
   dire(/mettre à jour/.test(v.texte),
        `${ou} : et il propose de prendre le code écrit depuis`);
   dire(!/abc12345/.test(v.texte), `${ou} : sans le hash du commit, qui ne se compare pas`);
+}
+for (const [ou, x] of [["au large", r.replie], ["sur téléphone", rt.replie]]) {
+  const v = x && x.reprise;
+  if (!v || v.err) { dire(false, `${ou} : reprise automatique non mesurée (${v && v.err})`); continue; }
+  dire(v.deborde === 0 && v.pw >= 200,
+       `${ou} : le panneau de la reprise automatique tient dans l écran `
+       + `(${v.pw} px, ${v.deborde} dehors)`);
+  if (ou !== "sur téléphone") continue;
+  dire(v.w >= 40 && v.h >= 40, `${ou} : son bouton se presse au doigt (${v.w} × ${v.h} px)`);
+  dire(v.interH >= 44, `${ou} : l interrupteur aussi (${v.interH} px de haut)`);
+  dire(v.px >= 13, `${ou} : et l explication se lit (${v.px} px)`);
 }
 if (rt.replie && rt.replie.panVersion) {
   const v = rt.replie.panVersion;

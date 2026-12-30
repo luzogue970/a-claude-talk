@@ -46,6 +46,7 @@ except ImportError:                                   # SDK plus ancien
 
 import config
 import recit
+import relance
 
 log = logging.getLogger("voix.worker")
 
@@ -926,6 +927,13 @@ class Worker:
     _pause_mur = False
     _pause_quand = 0.0
     _reveil = None
+    # La parole a deja ete rendue pour la tache coupee : son bilan est dit, pas a redire.
+    _parole_rendue = False
+    # L'heure est passee pendant que la reprise etait coupee. Le rendez-vous est perdu, et il
+    # le RESTE : rallumer l'interrupteur trois heures plus tard ne doit rien faire partir.
+    _manquee = False
+    # A-t-on le droit de repartir seul a la remise a zero ? Relu a l'heure dite.
+    repart_seul = staticmethod(relance.permise)
     # Qui prevenir quand la pause commence ou finit. Pose par l'agent, qui tient la file.
     a_la_pause = None
     # L'identifiant du message que l'API est en train d'ecrire.
@@ -1789,6 +1797,17 @@ class Worker:
         """Une tache coupee attend de repartir : quota plein, ou liaison qui revient."""
         return bool(self._pause or self._mur_annonce)
 
+    @property
+    def pause_tient(self) -> bool:
+        """En pause, et rien ne doit partir maintenant. Faux une fois l'heure passee sans
+        reprise : la fenetre est rouverte, un message de l'utilisateur peut partir."""
+        return self.en_pause and not self._manquee
+
+    @property
+    def pause_seule(self) -> bool:
+        """La pause finira-t-elle d'elle-meme ?"""
+        return not self._manquee and self.repart_seul()
+
     def _prevenir_pause(self, libre: bool = False):
         if not self.a_la_pause:
             return
@@ -1807,6 +1826,7 @@ class Worker:
         mur = self._pause_mur or self._mur_annonce
         reveil, self._reveil = self._reveil, None
         self._pause = self._pause_mur = self._mur_annonce = False
+        self._parole_rendue = self._manquee = False
         self._interrompu, self._pause_quand = None, 0.0
         if reveil and reveil is not asyncio.current_task() and not reveil.done():
             reveil.cancel()
@@ -1814,10 +1834,12 @@ class Worker:
         # superviseur croirait un rendez-vous en cours et ne fermerait plus jamais cette
         # conversation-la.
         if mur:
-            self._voir("attente_quota", actif=False, quand=0.0, texte="")
+            self._voir("attente_quota", actif=False, quand=0.0, texte="", seule=False,
+                       manquee=False)
         self._prevenir_pause(libre)
 
-    def _programmer(self, mort: Journal, attente_mur: float | None = None):
+    def _programmer(self, mort: Journal, attente_mur: float | None = None,
+                    decidee: bool = False):
         """Prendre rendez-vous avec la tache coupee.
 
         L'etat est pose ICI et non dans la reprise : entre les deux la conversation aurait
@@ -1827,17 +1849,102 @@ class Worker:
         self._pause_mur = attente_mur is not None
         self._pause_quand = time.time() + (attente_mur or 0.0)
         self._reveil = asyncio.get_running_loop().create_task(
-            self._reprendre(mort, attente_mur))
+            self._reprendre(mort, attente_mur, decidee))
 
     def oublier_la_pause(self):
         """On quitte cette conversation : sa tache coupee ne doit pas partir dans l'autre."""
         self._fin_de_pause()
 
-    def _rendre_au_mur(self, mort: Journal, quand: float, texte: str):
-        """S'arreter au pied du mur sans se reveiller soi-meme, mais en le disant."""
+    def _rendre_au_mur(self, mort: Journal | None, quand: float, repartir: bool = False):
+        """S'arreter au pied du mur, en le disant. La parole est rendue.
+
+        A l'heure dite, la question « ai-je le droit ? » se pose de toute facon : la reponse
+        « non » doit rester, meme quand ce n'est pas l'agent mais le tableau de bord qui
+        devait relancer. `repartir` : ici, c'est l'agent.
+        """
+        self._pause = self._pause_mur = False
         self._interrompu, self._pause_quand = mort, quand
-        self._mur_annonce = True
-        self._voir("attente_quota", actif=True, quand=quand, texte=texte)
+        self._mur_annonce = self._parole_rendue = True
+        if quand and not self._manquee:
+            self._reveil = asyncio.get_running_loop().create_task(
+                self._a_l_heure_dite(quand, repartir))
+        self._annoncer_le_mur()
+        self._prevenir_pause()
+
+    def _annoncer_le_mur(self):
+        quand, seule = self._pause_quand, self.pause_seule
+        if not quand:
+            texte = "heure de réouverture inconnue"
+        elif self._manquee:
+            texte = "le quota est revenu, reprise automatique coupée"
+        elif seule:
+            texte = f"reprise prévue {_dire_heure(quand)}"
+        else:
+            texte = f"reprise automatique coupée — le quota revient {_dire_heure(quand)}"
+        self._voir("attente_quota", actif=True, quand=quand, texte=texte, seule=seule,
+                   manquee=self._manquee)
+
+    async def _a_l_heure_dite(self, quand: float, repartir: bool):
+        moi = asyncio.current_task()
+        # Par petits bouts, sur l'horloge murale : une machine mise en veille se reveille
+        # sinon avec des heures de retard sur son rendez-vous.
+        while (reste := quand - time.time()) > 0:
+            await asyncio.sleep(min(reste, 300.0))
+        if self._reveil is not moi:
+            return
+        self._reveil = None
+        if not self.repart_seul():
+            self._manquer(self._interrompu, quand)
+        elif repartir:
+            self._repartir()
+
+    def _repartir(self):
+        """La decision est prise : la tache coupee d'abord, sinon la file."""
+        mort = self._interrompu
+        if mort is None:
+            self._fin_de_pause(libre=not self.occupe)
+            return
+        # La parole avait ete rendue : ce debut-la a deja eu son bilan.
+        mort = dataclasses.replace(mort, outils=[], textes=[], reponses=[], refus=[])
+        self._mur_annonce = self._manquee = self._parole_rendue = False
+        self._programmer(mort, 0.0, decidee=True)
+
+    def reprendre_maintenant(self) -> bool:
+        """Un geste de l'utilisateur apres un rendez-vous manque : il n'y a plus de mur."""
+        if not self._manquee or self.occupe:
+            return False
+        self._repartir()
+        return True
+
+    def _dire_que_rien_ne_part(self):
+        self._voir("reprise_auto", essai=0, sur=0, attente=0, mur=True, coupee=True,
+                   quand=self._pause_quand,
+                   texte=("quota plein, reprise automatique coupée — rien ne repartira tout "
+                          f"seul {_dire_heure(self._pause_quand)}. Ton prochain message "
+                          "reprendra la tâche interrompue."))
+
+    def _manquer(self, mort: Journal | None, quand: float):
+        """L'heure passe, la reprise est coupee : on ne repart pas, et c'est definitif."""
+        self._reveil = None
+        self._manquee = True
+        log.info("reprise automatique coupee : le rendez-vous passe sans rien relancer")
+        self._rendre_au_mur(mort, quand)
+
+    def choix_de_reprise_change(self):
+        """L'un des deux interrupteurs vient de bouger pendant qu'on attend au pied du mur."""
+        if not self.en_pause or not (self._pause_mur or self._mur_annonce):
+            return
+        if self._pause_mur and not self.repart_seul():
+            mort, rendue, reveil = self._interrompu, self._parole_rendue, self._reveil
+            self._reveil = None
+            if reveil:
+                reveil.cancel()
+            self._rendre_au_mur(mort, self._pause_quand, repartir=True)
+            self._dire_que_rien_ne_part()
+            if mort is not None and not rendue:
+                self.events.put_nowait(("fin", mort))
+            return
+        self._annoncer_le_mur()
         self._prevenir_pause()
 
     def pause_a_garder(self) -> dict | None:
@@ -1846,7 +1953,7 @@ class Worker:
             return None
         mort = self._interrompu
         return {"quand": self._pause_quand, "mur": self._pause_mur or self._mur_annonce,
-                "coupee": mort is not None,
+                "coupee": mort is not None, "manquee": self._manquee,
                 "question": mort.question if mort else "",
                 "blanc": bool(mort and mort.tour_blanc())}
 
@@ -1865,14 +1972,19 @@ class Worker:
                        api_statut=429 if mur else None,
                        duree_s=0.0 if garde.get("blanc") else None)
         reste = quand - time.time()
-        if mur and (not quand or reste > ATTENTE_QUOTA_MAX):
-            self._rendre_au_mur(mort, quand, f"reprise prévue {_dire_heure(quand)}" if quand
-                                else "heure de réouverture inconnue")
-        else:
-            self._programmer(mort, max(5.0, reste) if mur else None)
         if not garde.get("coupee"):
             # Arretee a la main pendant la pause : il ne reste que l'heure a attendre.
-            self._interrompu = None
+            mort = None
+        if mur and quand and (garde.get("manquee")
+                              or (reste <= 0 and not self.repart_seul())):
+            self._manquer(mort, quand)
+        elif mur and (not quand or reste > ATTENTE_QUOTA_MAX):
+            self._rendre_au_mur(mort, quand)
+        elif mur and (mort is None or not self.repart_seul()):
+            self._rendre_au_mur(mort, max(quand, time.time() + 5.0), repartir=True)
+        else:
+            self._programmer(mort or Journal(), max(5.0, reste) if mur else None)
+            self._interrompu = mort
         return True
 
     def _relance_de(self, mort: Journal, raison: str) -> str:
@@ -1882,7 +1994,8 @@ class Worker:
         return (mort.question if mort.tour_blanc() and mort.question
                 else RELANCE_APRES_PANNE.format(raison=raison))
 
-    async def _reprendre(self, mort: Journal, attente_mur: float | None = None):
+    async def _reprendre(self, mort: Journal, attente_mur: float | None = None,
+                         decidee: bool = False):
         """Repartir la ou le tour s'est fait couper, sans rien demander a personne.
 
         La voix ne dit rien ici, et c'est voulu : une reprise reussie ne doit pas couter une
@@ -1912,8 +2025,7 @@ class Worker:
                        mur=True, quand=reprise_a,
                        texte=(f"{raison} — insister n'y changerait rien : je repars tout "
                               f"seul {_dire_heure(reprise_a)}, sans rien te redemander."))
-            self._voir("attente_quota", actif=True, quand=reprise_a,
-                       texte=f"reprise prévue {_dire_heure(reprise_a)}")
+            self._annoncer_le_mur()
         else:
             self._voir("reprise_auto", essai=rang, sur=sur, attente=attente,
                        texte=(f"{raison} — je reprends tout seul dans {attente} s "
@@ -1925,6 +2037,14 @@ class Worker:
         try:
             if mur:
                 await self._patienter(attente)
+                # Relu ici, et pas seulement a l'appui sur l'interrupteur : l'ordre du
+                # tableau de bord a pu se perdre en cinq heures.
+                if not decidee and not self.repart_seul() and not self.occupe:
+                    coupee, rendue = self._interrompu, self._parole_rendue
+                    self._manquer(coupee, reprise_a)
+                    if coupee is not None and not rendue:
+                        await self.events.put(("fin", coupee))
+                    return
             else:
                 await asyncio.sleep(attente)
             # Pendant l'attente, tout a pu changer : j'ai pu parler, arreter, ou fermer. Une
@@ -1968,9 +2088,7 @@ class Worker:
                 return
             await asyncio.sleep(min(reste, 300.0))
             if reste > 300.0:
-                self._voir("attente_quota", actif=True,
-                           quand=time.time() + (fin - time.monotonic()),
-                           texte=f"reprise prévue {_dire_heure(time.time() + fin - time.monotonic())}")
+                self._annoncer_le_mur()
 
     def _bascule_de_credits(self, mort: Journal) -> str | None:
         """Sur quel modèle repartir quand les crédits ont lâché — None s'il n'y a pas lieu.
@@ -2092,8 +2210,13 @@ class Worker:
                 # main au reveil. Le message, c'est lui qui le refera — et un tour neuf
                 # repart avec `murs` a zero, donc une attente de plus lui est permise.
                 reprise_a = time.time() + attente
-                self._rendre_au_mur(journal_, reprise_a,
-                                    f"reprise prévue {_dire_heure(reprise_a)}")
+                self._rendre_au_mur(journal_, reprise_a)
+                return False
+            if not self.repart_seul():
+                # La parole revient tout de suite : personne n'attend cinq heures le bilan
+                # d'une tache qui ne repartira pas.
+                self._rendre_au_mur(journal_, time.time() + attente, repartir=True)
+                self._dire_que_rien_ne_part()
                 return False
             self._programmer(journal_, attente)
             return True
@@ -2102,7 +2225,7 @@ class Worker:
             if mur_de_quota(journal_):
                 # Un mur dont on ignore l'heure reste un mur : rendre la parole sans le dire
                 # laisserait la file se vider contre lui, un message perdu par refus.
-                self._rendre_au_mur(journal_, 0.0, "heure de réouverture inconnue")
+                self._rendre_au_mur(journal_, 0.0)
             return False
         self._programmer(journal_)
         return True
@@ -2636,7 +2759,7 @@ class Worker:
                 texte = f"{self._relance_de(coupee, raison)}\n\nEt j'ajoute ceci :\n{texte}"
                 reprise = dataclasses.replace(coupee, question=question, relances=0, murs=0,
                                               bascules=0)
-                if self._reveil is None:
+                if self._parole_rendue:
                     # La parole avait ete rendue : ce debut-la a deja eu son bilan.
                     reprise = dataclasses.replace(reprise, outils=[], textes=[], reponses=[],
                                                   refus=[])

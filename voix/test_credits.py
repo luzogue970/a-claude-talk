@@ -13,10 +13,14 @@ vérifie que les deux disent la même chose, en appelant vraiment ce fichier-ci.
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+# La reprise automatique coupee dans mes vrais reglages ne doit pas faire rougir cette suite.
+os.environ["VOIX_REPRISE_AUTO"] = "1"
 
 ok = True
 
@@ -532,7 +536,7 @@ def le_choix_entre_attendre_et_changer_se_fait_dans_le_bon_ordre():
         async def bascule(mort, cle):
             lances.append(("bascule", cle))
 
-        async def attendre(mort, attente=None):
+        async def attendre(mort, attente=None, decidee=False):
             lances.append(("attendre", attente))
 
         w._changer_et_reprendre, w._reprendre = bascule, attendre

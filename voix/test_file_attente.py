@@ -40,6 +40,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 # jamais revenir dans une vraie conversation.
 BAC = tempfile.TemporaryDirectory(prefix="claude-talk-attente-")
 os.environ["VOIX_ATTENTE"] = BAC.name
+os.environ["VOIX_REPRISE"] = os.path.join(BAC.name, "reprise")
+os.environ["VOIX_REGLAGES"] = os.path.join(BAC.name, "reglages.json")
+os.environ.pop("VOIX_REPRISE_AUTO", None)
 
 ok = True
 
@@ -314,6 +317,19 @@ async def ti_etat_json():
             dire(d["file"]["texte"] == "reprends le bug du micro",
                  "et c'est le PROCHAIN qui est nommé, pas le dernier arrivé")
             dire(d["file"]["blocage"] == "", "rien ne la retient")
+            dire(d["reprise"] == {"active": True, "ici": True, "generale": True}
+                 and d["attente"]["manquee"] is False,
+                 "sans rien de publié, la reprise automatique est permise")
+            t.publier("reprise_choix", active=False, ici=False, generale=True)
+            t.publier("attente_quota", actif=True, quand=1.0, texte="", seule=False,
+                      manquee=True)
+            async with s.get(url + "/etat.json") as r:
+                d = json.loads(await r.text())
+            dire(d["reprise"] == {"active": False, "ici": False, "generale": True}
+                 and d["attente"]["manquee"] is True,
+                 "coupée ici, le tableau de bord le lit : il ne relancera pas à ma place")
+            t.publier("attente_quota", actif=False, quand=0.0, texte="", seule=False,
+                      manquee=False)
             dire(d["file"]["textes"] == ["reprends le bug du micro", "puis range les imports"],
                  "et chacun est nommé, dans l'ordre : le tableau y retrouve le lot qu'il a "
                  "mis à la suite, même derrière un message dicté avant lui")

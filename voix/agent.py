@@ -63,6 +63,7 @@ import ecoutees
 import journal
 import propositions
 import question_en_plan
+import relance
 
 from intentions import modele_demande, reconnaitre
 from porte_parole import PorteParole
@@ -612,7 +613,7 @@ class Voix(Agent):
         #
         # Pareil quand une tache coupee attend le retour du quota : la phrase se relit, puis
         # la barre la met a la suite.
-        pause = self._en_pause()
+        pause = self._pause_tient()
         auto = config.RETENIR_SI_OCCUPE and (self.worker.occupe or pause)
         if (self.retenir or rattrape or auto) and not tape:
             # Pas de ligne « toi » : rien n'a été envoyé. Le texte attend dans la barre, et la
@@ -624,8 +625,11 @@ class Voix(Agent):
         if pause and not tape and not self.worker.occupe and not self._attend_reponse:
             jointes, self._jointes = self._jointes, []
             if self.file_ajouter(texte, jointes):
-                yield self._parler("noté, je le ferai à la suite, quand la tâche en pause "
-                                   "sera finie.")
+                yield self._parler(
+                    "noté, je le ferai à la suite, quand la tâche en pause sera finie."
+                    if self._pause_seule() else
+                    "noté, je le garde à la suite. La reprise automatique est coupée : "
+                    "rien ne partira tout seul.")
             else:
                 self._jointes = jointes
                 self._voir("dictee", texte=texte, raison="file-pleine", auto=False)
@@ -837,6 +841,48 @@ class Voix(Agent):
         return bool(getattr(self.worker, "en_pause",
                             getattr(self.worker, "_mur_annonce", False)))
 
+    def _pause_tient(self) -> bool:
+        """En pause, et l'heure de repartir n'est pas encore passee."""
+        return bool(getattr(self.worker, "pause_tient", self._en_pause()))
+
+    def _pause_seule(self) -> bool:
+        """Faux quand la reprise automatique est coupee : la pause attend un geste."""
+        return bool(getattr(self.worker, "pause_seule", True))
+
+    def _reprendre_maintenant(self) -> bool:
+        """Un geste suffit, une fois l'heure passee. Vrai si la pause vient de finir : la
+        file suivra d'elle-meme."""
+        reprendre = getattr(self.worker, "reprendre_maintenant", None)
+        return bool(reprendre and reprendre())
+
+    def reprise_publier(self):
+        """Les deux interrupteurs de la reprise automatique, tels qu'ils valent maintenant."""
+        self._voir("reprise_choix", **relance.etat())
+
+    def reprise_changee(self):
+        """L'un des deux a bouge : une pause en cours doit l'apprendre tout de suite."""
+        changer = getattr(self.worker, "choix_de_reprise_change", None)
+        if changer:
+            changer()
+        self.reprise_publier()
+
+    def reprise_ici(self, actif: bool):
+        """L'interrupteur de cette conversation."""
+        garde = relance.choisir_ici(actif)
+        self.reprise_changee()
+        if not actif:
+            dit = "reprise automatique coupée ici — rien ne repartira tout seul"
+        elif relance.generale():
+            dit = "reprise automatique rétablie ici"
+        else:
+            dit = ("reprise automatique rétablie ici, mais elle reste coupée pour toutes les "
+                   "conversations dans les réglages Dev")
+        self._voir("ordre", texte=dit)
+        if not garde:
+            self._voir("erreur", niveau="WARNING", source="reprise",
+                       texte="ce choix n'a pas pu être enregistré : il ne vaut que jusqu'à la "
+                             "fermeture de cette conversation")
+
     def file_pause(self, libre: bool = False):
         """La pause commence ou finit : le garder, le montrer, et partir si plus rien ne tourne."""
         if not self._file:
@@ -920,7 +966,7 @@ class Voix(Agent):
             return False
         self._file[i]["retenu"] = False
         self._file_publier()
-        return await self.file_partir()
+        return self._reprendre_maintenant() or await self.file_partir()
 
     # --- mettre a jour sans rien couper --------------------------------------------------
     # Combien de temps au calme on laisse au script pour fermer. Il lui faut deux releves
@@ -947,7 +993,7 @@ class Voix(Agent):
 
     def _maj_attend(self) -> tuple[str, str]:
         """Ce qui retient la mise a jour, et son nom s'il en a un. Vide : plus rien."""
-        if self._en_pause():
+        if self._pause_tient():
             return "quota", ""
         if getattr(self.worker, "occupe", False):
             return "tour", ""
@@ -1073,6 +1119,12 @@ class Voix(Agent):
             if not quand:
                 return ("quota plein, heure de retour inconnue — un message envoyé "
                         "« maintenant » relance, la file part après")
+            if not self._pause_tient():
+                return ("reprise automatique coupée — un message envoyé relance "
+                        + ("la tâche en pause, la file part après" if coupee else "la file"))
+            if not self._pause_seule():
+                return ("quota plein, reprise automatique coupée — rien ne partira tout seul "
+                        + _dire_heure(quand))
             if not coupee:
                 return f"quota plein — la file part {_dire_heure(quand)}"
             return (f"quota plein — la tâche en pause reprend {_dire_heure(quand)}, "
@@ -2273,11 +2325,13 @@ async def entrypoint(ctx: JobContext):
     if reprise_initiale:
         republier_question_laissee(tableau, agent, reprise_initiale)
         # Une page restee ouverte croit encore a la pause de l'agent d'avant.
-        tableau.publier("attente_quota", actif=False, quand=0.0, texte="")
+        tableau.publier("attente_quota", actif=False, quand=0.0, texte="", seule=False,
+                        manquee=False)
         agent.file_reprendre(reprise_initiale)
     # Un agent neuf n'a aucune mise a jour en attente, et une page restee ouverte croit
     # encore a celle qui vient de le lancer.
     tableau.publier("maj", voulue=False)
+    agent.reprise_publier()
 
     # Quel moteur transcrit, et lesquels sont disponibles. Publie tot : c'est la premiere
     # question qu'on se pose quand une transcription est mauvaise.
@@ -2773,8 +2827,10 @@ async def entrypoint(ctx: JobContext):
                 # Le tour s'est fini entre l'affichage du bouton et l'appui : rien ne
                 # viendra plus vider la file, puisque c'est la FIN d'un tour qui la vide.
                 # Sans cette ligne le message attendrait pour toujours, et l'oubli ne se
-                # verrait qu'au prochain envoi — c'est-a-dire trop tard.
-                await agent.file_partir()
+                # verrait qu'au prochain envoi — c'est-a-dire trop tard. Pareil apres un
+                # rendez-vous passe sans reprise : personne d'autre ne viendra la vider.
+                if not agent._reprendre_maintenant():
+                    await agent.file_partir()
                 return
             # llm_node publie la ligne « toi » pour tous les canaux ; on lui dit seulement
             # que celui-ci vient du clavier.
@@ -2942,6 +2998,12 @@ async def entrypoint(ctx: JobContext):
             # qui s'est passe, comme pour les autres reglages venus du tableau.
             tableau.publier("ordre", texte=("ajustement automatique de l'effort "
                                             + ("rétabli" if config.EFFORT_AUTO else "coupé")))
+        elif nom == "reprise_auto":
+            agent.reprise_ici(bool(donnees.get("actif", True)))
+        elif nom == "reprise_generale":
+            # Diffuse par le tableau de bord, qui a deja ecrit le fichier : on ne fait que
+            # relire. Un ordre a part, pour ne jamais ecraser le choix de cette conversation.
+            agent.reprise_changee()
         elif nom == "retenir":
             agent.retenir = bool(donnees.get("actif"))
             tableau.publier("retenir", actif=agent.retenir)

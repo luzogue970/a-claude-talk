@@ -768,6 +768,18 @@ quota[1].pct = 40; majCompteurs();
 dire(!/tiede|chaud/.test(zoneQ.innerHTML), 'a 40 % aucune alerte');
 quota[1].pct = 78; majCompteurs();
 
+// « Souvent je trouve que la lecture des tokens ne fonctionne pas » (30 decembre 2026) : un
+// compte qui ne repondait plus laissait un vieux pourcentage a l ecran, sans rien en dire.
+dire(!/relevé il y a/.test(zoneQ.innerHTML), 'aucune date connue : pas d age invente');
+quotaReleve = Date.now() / 1000 - 6 * 60; majCompteurs();
+dire(!/relevé il y a/.test(zoneQ.innerHTML), 'un releve de six minutes est dans son rythme');
+quotaReleve = Date.now() / 1000 - 25 * 60; majCompteurs();
+dire(/relevé il y a 25 min/.test(zoneQ.innerHTML) && /47 %/.test(zoneQ.innerHTML),
+     'le compte ne repond plus : le dernier chiffre reste, avec son age');
+quotaReleve = Date.now() / 1000 - 3 * 3600 - 60; majCompteurs();
+dire(/relevé il y a 3 h/.test(zoneQ.innerHTML), 'et l age se lit en heures quand il s allonge');
+quotaReleve = 0; majCompteurs();
+
 // le formatage sur toute la plage
 const cas = [[3, '3 min'], [59, '59 min'], [60, '1 h 00'], [125, '2 h 05'],
              [1500, '1 j 1 h'], [-5, 'maintenant']];
@@ -5807,6 +5819,54 @@ function testerALaSuite() {
   champ.value = 'autre chose';
   emettre({ genre: 'attente_quota', actif: false, quand: 0, texte: '' });
   dire(btn.textContent === 'envoyer', 'le quota revenu, le bouton redevient « envoyer »');
+  champ.value = '';
+}
+
+
+// ---- repartir tout seul au retour du quota : l interrupteur de la conversation ----------
+titre('reprise automatique : le bouton, le panneau, et ce qu ils envoient');
+{
+  const btn = document.getElementById('reprise'), pan = document.getElementById('choix-reprise');
+  const lignes = flux.children.length;
+  pan.hidden = true;                      // comme dans la page : le talon ne lit pas le HTML
+  dire(!btn.classList.contains('coupee') && /repart toute seule/.test(btn.title),
+       'sans rien de recu, elle est permise, comme avant');
+  btn.onclick({ stopPropagation() {} });
+  dire(pan.hidden === false && /aria-checked="true"/.test(pan.innerHTML),
+       'le bouton ouvre le panneau, interrupteur allume');
+  envoyes.length = 0;
+  emettre({ genre: 'reprise_choix', active: false, ici: false, generale: true });
+  dire(btn.classList.contains('coupee') && /rien ne repart tout seul/.test(btn.title),
+       'coupee : le bouton le montre sans ouvrir le panneau');
+  dire(/aria-checked="false"/.test(pan.innerHTML) && /prochain message/.test(pan.innerHTML),
+       'le panneau ouvert suit, et dit comment relancer');
+  dire(!/réglages Dev/.test(pan.innerHTML), 'sans accuser le reglage general');
+  emettre({ genre: 'reprise_choix', active: false, ici: true, generale: false });
+  dire(btn.classList.contains('coupee') && /aria-checked="true"/.test(pan.innerHTML)
+       && /réglages Dev/.test(pan.innerHTML),
+       'allumee ici mais coupee partout : le panneau dit ou aller');
+  dire(flux.children.length === lignes, 'et rien de tout cela n ajoute une ligne au fil');
+  emettre({ genre: 'reprise_choix', active: true, ici: true, generale: true });
+  dire(!btn.classList.contains('coupee') && envoyes.length === 0,
+       'recevoir un etat n en renvoie pas un autre');
+  const avantSocket = socket;
+  socket = new WebSocket(); socket.readyState = 1; envoyes.length = 0;
+  pan.querySelectorAll('[data-reprise]')[0].onclick({ stopPropagation() {} });
+  const ordre = envoyes.find(o => o.cmd === 'reprise_auto');
+  dire(!!ordre && ordre.actif === false,
+       'toucher l interrupteur demande de couper : ' + JSON.stringify(envoyes));
+  socket = avantSocket; envoyes.length = 0;
+  btn.onclick({ stopPropagation() {} });
+  dire(pan.hidden === true, 'un second appui referme');
+
+  // L heure passee reprise coupee, plus rien ne retient : le message part tout de suite, et
+  // c est lui qui relance. Dire « a la suite » ferait croire qu il attend quelque chose.
+  const envoyer = document.getElementById('envoyer');
+  champ.value = 'reprends';
+  emettre({ genre: 'attente_quota', actif: true, manquee: true, quand: 1, texte: '' });
+  dire(envoyer.textContent === 'envoyer',
+       'rendez-vous passe : le bouton dit « envoyer » (' + envoyer.textContent + ')');
+  emettre({ genre: 'attente_quota', actif: false, quand: 0, texte: '' });
   champ.value = '';
 }
 

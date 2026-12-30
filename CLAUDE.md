@@ -378,6 +378,13 @@ suite : la file ne vivait qu'en mémoire, et rien ne l'a dit.
   `worker.en_pause` qui retient la file, et `_programmer` qui le pose. La pause s'écrit avec la
   file ; une conversation rouverte reprend la tâche coupée avant ce qui la suit. Un message
   envoyé « maintenant » relance la tâche coupée avec ce mot en plus, il ne la remplace pas.
+- **Repartir seul au retour du quota se coupe** (`relance.py`, 30 décembre 2026 : « que ça ne
+  soit pas utilisé à outrance malgré moi »). Deux interrupteurs, un seul « non » suffit : le
+  bouton de la conversation (par projet, survit à la fermeture) et `reprise_auto` dans les
+  réglages du tableau, relu **au moment d'agir** et jamais figé dans l'environnement
+  (`reglages.VIVANTS`). Coupé, ni la tâche ni la file ne partent, et le bilan se dit tout de
+  suite. L'heure passée coupée est **perdue** : rallumer après ne relance rien, c'est mon
+  prochain message qui le fait. Une liaison qui lâche n'est pas un quota : elle repart.
 - **« Mettre à jour » attend la fin du tour** et retient la file entre-temps : sans cela le
   message suivant ouvrirait un tour neuf, et la mise à jour n'arriverait jamais.
 - **Le fichier de port n'appartient qu'à l'agent dont c'est le port** : ce qu'une conversation

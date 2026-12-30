@@ -10,6 +10,8 @@ Le vrai Worker et le vrai Voix sont branchés l'un à l'autre ; seul Claude Code
 """
 
 import asyncio
+import json
+import os
 import sys
 import time
 
@@ -19,6 +21,7 @@ from test_jusqu_au_bout import ClientScenarise, QuotaFactice, TableauFactice
 from test_jusqu_au_bout import attendre, parole, resultat
 
 import journal
+import relance
 import worker as W
 
 ok = True
@@ -222,6 +225,173 @@ async def ti_changer_de_conversation():
         dire(b.w.en_pause and len(b.v._file) == 1, "j'y reviens : la pause et la file aussi")
 
 
+def general(actif):
+    """L'interrupteur du tableau de bord, tel qu'il l'ecrit."""
+    with open(os.environ["VOIX_REGLAGES"], "w", encoding="utf-8") as f:
+        json.dump({"reprise_auto": actif}, f)
+
+
+def tout_rallumer():
+    general(True)
+    relance.choisir_ici(True)
+
+
+async def tf_reprise_coupee():
+    print("\n=== TF : reprise coupée, le quota revient — et mon quota reste entier ===")
+    for quoi, couper in (("dans la conversation", lambda b: b.v.reprise_ici(False)),
+                         ("dans les réglages Dev", lambda b: general(False))):
+        tout_rallumer()
+        async with Banc([MUR, fini("compilé"), fini("rangé")], "coupee", attente=0.3) as b:
+            couper(b)
+            await b.w.envoyer("compile le projet")
+            await attendre(lambda: b.fins)
+            dire(len(b.fins) == 1 and not b.w.occupe,
+                 f"coupée {quoi} : le bilan tombe tout de suite, personne n'attend cinq heures")
+            b.v.file_ajouter("puis range")
+            dire("rien ne partira tout seul" in F.etats(b.v)[-1]["blocage"],
+                 f"et la page le dit — « {F.etats(b.v)[-1]['blocage']} »")
+            await asyncio.sleep(0.5)
+            dire(len(b.client.envoyes) == 1 and len(b.v._file) == 1,
+                 "l'heure passe : ni la tâche coupée ni la file ne partent")
+            dire("un message envoyé relance" in F.etats(b.v)[-1]["blocage"],
+                 f"la page dit quoi faire — « {F.etats(b.v)[-1]['blocage']} »")
+            etat = [d for g, d in b.tab.lignes if g == "attente_quota"][-1]
+            dire(etat["actif"] and etat["manquee"] and not etat["seule"],
+                 "et le tableau de bord sait qu'il ne doit pas relancer non plus")
+            dire(b.v._maj_attend() == ("", ""), "une mise à jour n'attend plus après ce quota")
+            avant, W.config.RETENIR_SI_OCCUPE = W.config.RETENIR_SI_OCCUPE, False
+            try:
+                await F.dire_a(b.v, "vas-y")      # dit, pas tapé : pas mis en file non plus
+            finally:
+                W.config.RETENIR_SI_OCCUPE = avant
+            await attendre(lambda: len(b.fins) == 3)
+            dire("vas-y" in b.client.envoyes[1] and "eprends" in b.client.envoyes[1]
+                 and b.client.envoyes[2:] == ["puis range"],
+                 "un mot de moi, et tout repart : la tâche coupée, puis la file")
+            dire(not b.w.en_pause and journal.file_gardee("coupee") is None,
+                 "rien ne reste en pause derrière")
+    tout_rallumer()
+
+
+async def ti_changer_d_avis():
+    print("\n=== TI : changer d'avis pendant les cinq heures ===")
+    async with Banc([MUR, fini("compilé"), fini("rangé")], "avis1", attente=0.6) as b:
+        await b.w.envoyer("compile le projet")
+        await b.en_pause()
+        b.v.file_ajouter("puis range")
+        dire(not b.fins, "permise, la conversation attend l'heure")
+        b.v.reprise_ici(False)
+        await attendre(lambda: b.fins)
+        dire(len(b.fins) == 1, "coupée pendant l'attente : la parole revient tout de suite")
+        await asyncio.sleep(0.7)
+        dire(len(b.client.envoyes) == 1, "et rien ne part à l'heure dite")
+        b.v.reprise_ici(True)
+        await asyncio.sleep(0.2)
+        dire(len(b.client.envoyes) == 1,
+             "rallumer APRÈS l'heure vaut pour la fois suivante : rien ne part d'un coup")
+        b.v.file_ajouter("et les images")
+        dire(b.v._reprendre_maintenant(), "une tâche mise à la suite, elle, relance")
+        await attendre(lambda: len(b.fins) >= 3)
+        dire(b.client.envoyes[2:4] == ["puis range", "et les images"], "dans l'ordre")
+
+    async with Banc([MUR, fini("compilé"), fini("rangé")], "avis2", attente=0.6) as b:
+        b.v.reprise_ici(False)
+        await b.w.envoyer("compile le projet")
+        await attendre(lambda: b.fins)
+        b.v.file_ajouter("puis range")
+        b.v.reprise_ici(True)
+        dire("reprend à" in F.etats(b.v)[-1]["blocage"],
+             "rallumée AVANT l'heure : la page annonce de nouveau la reprise")
+        await attendre(lambda: len(b.fins) == 3)
+        dire(len(b.client.envoyes) == 3 and b.client.envoyes[2] == "puis range",
+             "et tout repart seul, une seule fois")
+
+    # Le tableau diffuse son ordre, mais un ordre se perd : l'agent redemarrait, son port
+    # avait bouge. Le fichier, lui, est ecrit.
+    async with Banc([MUR, fini("compilé")], "avis3", attente=0.4) as b:
+        await b.w.envoyer("compile le projet")
+        await b.en_pause()
+        general(False)
+        await asyncio.sleep(0.6)
+        dire(len(b.client.envoyes) == 1 and len(b.fins) == 1,
+             "coupée dans les réglages sans que l'ordre arrive : rien ne part quand même")
+    tout_rallumer()
+
+
+async def ti_coupee_et_fermee():
+    print("\n=== TI : reprise coupée, l'agent se ferme, je rouvre ===")
+    async with Banc([MUR], "coupfer", attente=0.2) as b:
+        b.v.reprise_ici(False)
+        await b.w.envoyer("compile le projet")
+        await attendre(lambda: b.fins)
+        b.v.file_ajouter("puis range")
+        await asyncio.sleep(0.3)
+    garde = (journal.file_gardee("coupfer") or {}).get("pause") or {}
+    dire(garde.get("manquee") and garde.get("coupee"), "le rendez-vous manqué est sur le disque")
+    relance.choisir_ici(True)
+    async with Banc([fini("compilé"), fini("rangé")], "coupfer") as b:
+        b.v.file_reprendre("coupfer")
+        await b.v.file_partir()
+        await asyncio.sleep(0.2)
+        dire(not b.client.envoyes, "rouvrir la conversation ne dépense rien")
+        b.v.marquer_tape()
+        await F.dire_a(b.v, "reprends")
+        await attendre(lambda: len(b.fins) == 2)
+        dire("compile le projet" == b.fins[0].question.split(" / ")[0]
+             and b.client.envoyes[1:] == ["puis range"], "c'est mon message qui relance")
+
+    # Fermee AVANT l'heure, rouverte apres, toujours coupee.
+    async with Banc([MUR], "coupfer2", attente=60) as b:
+        b.v.reprise_ici(False)
+        await b.w.envoyer("compile le projet")
+        await attendre(lambda: b.fins)
+    garde = journal.file_gardee("coupfer2")
+    garde["pause"]["quand"] = time.time() - 60
+    journal.garder_file("coupfer2", garde)
+    async with Banc([fini("compilé")], "coupfer2") as b:
+        b.v.file_reprendre("coupfer2")
+        await asyncio.sleep(0.1)
+        dire(b.w.en_pause and not b.w.pause_tient and not b.client.envoyes,
+             "rouverte après l'heure, elle n'a rien relancé non plus")
+    tout_rallumer()
+
+
+async def ti_arretee_et_coupee():
+    print("\n=== TI : tâche arrêtée pendant la pause, reprise coupée, une file derrière ===")
+    async with Banc([MUR, fini("rangé")], "arretcoup", attente=0.3) as b:
+        async def interrupt():
+            pass
+        b.client.interrupt = interrupt
+        b.v.reprise_ici(False)
+        await b.w.envoyer("compile le projet")
+        await attendre(lambda: b.fins)
+        b.v.file_ajouter("puis range")
+        await b.w.interrompre()
+        await asyncio.sleep(0.5)
+        dire(len(b.client.envoyes) == 1, "la file non plus ne part pas toute seule")
+        b.v._reprendre_maintenant()
+        await attendre(lambda: len(b.fins) == 2)
+        dire(b.client.envoyes[1:] == ["puis range"],
+             "un geste la libère, sans ramener la tâche arrêtée")
+    tout_rallumer()
+
+
+async def ti_une_coupure_n_est_pas_un_mur():
+    print("\n=== TI : une liaison qui lâche repart, même reprise coupée ===")
+    avant, W.ATTENTES_RELANCE = W.ATTENTES_RELANCE, (0.01, 0.01, 0.01)
+    try:
+        async with Banc([[parole("je"), resultat("error_during_execution", api=529)],
+                         fini("compilé")], "liaison") as b:
+            b.v.reprise_ici(False)
+            await b.w.envoyer("compile le projet")
+            await attendre(lambda: b.fins)
+            dire(len(b.client.envoyes) == 2,
+                 "ce n'est pas le quota : le réglage n'arrête pas une tâche que j'ai lancée")
+    finally:
+        W.ATTENTES_RELANCE = avant
+        tout_rallumer()
+
+
 def tu_reposer():
     print("\n=== TU : une pause relue de travers ne casse rien ===")
     w = W.Worker()
@@ -230,15 +400,17 @@ def tu_reposer():
          and w.en_pause, "une heure illisible vaut une heure inconnue")
     w = W.Worker()
     w.reposer_la_pause({"mur": True, "coupee": True, "quand": time.time() + 3 * 86400})
-    dire(w.en_pause and w._reveil is None,
-         "trois jours : on retient la file, sans tenir l'agent éveillé jusque-là")
+    dire(w.en_pause and not w._pause,
+         "trois jours : on retient la file, sans prendre soi-même le rendez-vous")
 
 
 async def principal():
     tu_reposer()
     # Ce qui dure est de l'attente, pas du calcul.
     for t in (tf_autant_de_taches_que_je_veux, ti_maintenant, ti_arreter, ti_voix,
-              ti_heure_inconnue, tf_fermee_pendant_la_pause, ti_changer_de_conversation):
+              ti_heure_inconnue, tf_fermee_pendant_la_pause, ti_changer_de_conversation,
+              tf_reprise_coupee, ti_changer_d_avis, ti_coupee_et_fermee, ti_arretee_et_coupee,
+              ti_une_coupure_n_est_pas_un_mur):
         await t()
     print(f"\n{'TOUT VERT' if ok else 'DES ECHECS'}")
     return 0 if ok else 1

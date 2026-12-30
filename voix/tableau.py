@@ -73,6 +73,9 @@ ETATS = frozenset({
     # sa reouverture ne doit pas avoir l'air arretee — c'est la seule chose qui distingue
     # « ca repart a 18 h 47 » de « c'est mort ».
     "attente_quota",
+    # Les deux interrupteurs de la reprise automatique. Un ETAT : c'est un reglage, il doit
+    # se lire en ouvrant la page.
+    "reprise_choix",
     # Les messages mis « a la suite », qui partiront a la fin du tour. Un ETAT pour la
     # raison qui a fait mettre cette file cote agent : le telephone se verrouille pendant
     # les vingt minutes du tour, la page se recharge, et elle doit retrouver ce qui attend.
@@ -1133,6 +1136,15 @@ class Tableau:
                 # L'heure de la reprise, en temps d'horloge. Une durée serait fausse dès la
                 # minute suivante ; une date se lit à n'importe quelle cadence.
                 "quand": float((etat.get("attente_quota") or {}).get("quand") or 0.0),
+                # L'heure est passee, reprise coupee : ce rendez-vous-la ne vaut plus.
+                "manquee": bool((etat.get("attente_quota") or {}).get("manquee")),
+            },
+            # A-t-on le droit de repartir tout seul au retour du quota ? Le tableau de bord
+            # relance lui aussi, y compris une conversation fermee : il doit respecter le
+            # choix fait ici.
+            "reprise": {
+                cle: bool((etat.get("reprise_choix") or {}).get(cle, True))
+                for cle in ("active", "ici", "generale")
             },
             # Le travail qui continue APRES le tour. Sans ce champ, « travail: false » se
             # lisait « prête » — alors que le dernier message dit « je lance ça, je te
@@ -1673,6 +1685,32 @@ header{position:sticky;top:0;z-index:5;background:#0e1116ee;backdrop-filter:blur
   font-size:13px;min-height:40px;cursor:pointer}
 #choix-deploie .maj:hover{background:#e3b34130}
 #choix-deploie .maj[disabled]{opacity:.5;cursor:default}
+
+/* Repartir tout seul au retour du quota. Gris quand c'est permis — l'ordinaire ne se
+   signale pas —, ambre et barre quand c'est coupe : c'est la l'etat qu'on oublierait. */
+#reprise{border:1px solid var(--bord);border-radius:999px;padding:2px 10px;background:none;
+  color:var(--faible);cursor:pointer;display:inline-flex;align-items:center;
+  min-height:22px;box-sizing:border-box}
+#reprise:hover{border-color:#4b5563;color:var(--texte)}
+#reprise.coupee{border-color:#d8a65755;background:#d8a6571a;color:var(--attend)}
+#reprise svg{width:14px;height:14px;display:block;fill:none;stroke:currentColor;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#choix-reprise{position:absolute;top:calc(100% + 8px);right:0;z-index:30;
+  width:min(320px, calc(100vw - 24px));box-sizing:border-box;
+  background:var(--carte);border:1px solid var(--bord);border-radius:10px;padding:8px 13px 12px;
+  box-shadow:0 12px 32px #00000080;font-size:12px;color:var(--faible);line-height:1.5}
+#choix-reprise[hidden]{display:none}
+#choix-reprise .inter{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;
+  padding:4px 0;background:none;border:0;color:var(--texte);font-size:13px;font-weight:600;
+  text-align:left;cursor:pointer}
+#choix-reprise .inter .lib{flex:1 1 auto}
+#choix-reprise .rail{flex:0 0 auto;width:42px;height:24px;border-radius:999px;
+  background:#ffffff1c;position:relative;transition:background var(--doux)}
+#choix-reprise .rail::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+  border-radius:999px;background:#cfd6de;transition:transform var(--doux)}
+#choix-reprise [aria-checked="true"] .rail{background:#3f7d58}
+#choix-reprise [aria-checked="true"] .rail::after{transform:translateX(18px)}
+#choix-reprise .gen{margin-top:8px;color:var(--attend)}
 
 /* Le bouton des conversations n'avait AUCUN style propre : il héritait du bouton générique et
    détonnait à côté des pastilles de l'en-tête, plus grand et plus dur. Même forme que
@@ -3057,12 +3095,12 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
 
 /* Un menu eclot depuis le bouton qui l'ouvre au lieu de surgir. */
 @keyframes eclore{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
-:is(#choix-prop,#choix-deploie,#choix-moteur,#choix-conv):not([hidden]){
+:is(#choix-prop,#choix-deploie,#choix-reprise,#choix-moteur,#choix-conv):not([hidden]){
   animation:eclore var(--doux);transform-origin:top right}
 .bloc-action.neuve{animation:pose var(--doux)}
 @media (prefers-reduced-motion: reduce){
   #bas,#bas.vu{transition:none}
-  :is(#choix-prop,#choix-deploie,#choix-moteur,#choix-conv):not([hidden]),
+  :is(#choix-prop,#choix-deploie,#choix-reprise,#choix-moteur,#choix-conv):not([hidden]),
   .ev.neuve,.bloc-action.neuve{animation:none}
 }
 
@@ -3142,6 +3180,9 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
   #choix-deploie { left: auto; right: 0; font-size: 13px; line-height: 1.55;
     padding: 12px 13px; }
   #choix-deploie .maj { min-height: 44px; font-size: 13.5px; }
+  #reprise { min-height: 40px; min-width: 40px; padding: 4px 11px; justify-content: center; }
+  #choix-reprise { font-size: 13px; }
+  #choix-reprise .inter { font-size: 14px; }
   /* Le panneau se lit sur un telephone, donc il prend la largeur et le texte grandit.
      11,5 px tenaient sur un ecran de bureau a 60 cm ; dans la main, la phrase qui propose
      etait « etouffee » — c'est le mot — et le passage d'ou elle vient encore plus petit
@@ -3409,6 +3450,10 @@ details pre{margin:6px 0 0;background:#11161d;border:1px solid var(--bord);borde
         rx="2.6"/></svg><span class="lib">arrêter</span></button>
     <select id="modele" title="modèle utilisé pour le travail"></select>
     <select id="effort" title="niveau d'effort de réflexion"></select>
+    <span class="avec-choix">
+      <button type="button" id="reprise" title="reprise automatique au retour du quota"></button>
+      <div id="choix-reprise" hidden></div>
+    </span>
     <!-- Ce qui a ete propose un jour et qu'on n'a jamais tranche. Il a vecu deux versions
          dans la zone « ce qui se passe », a cote des conversations et de la version : c'est
          bien la son rang, et pourtant il n'a jamais ete trouve une seule fois. Mesure du
@@ -3827,7 +3872,7 @@ for (const fam of GROUPES) {
 }
 const flux = document.getElementById("flux");
 const barre = document.getElementById("filtres");
-let suivre = true, quota = [];
+let suivre = true, quota = [], quotaReleve = null;
 
 // --- le mouvement : rien ne se teleporte ---------------------------------------------------
 //
@@ -4111,8 +4156,14 @@ function majCompteurs() {
   // Tant qu'aucune lecture n'est arrivee, on le DIT : une en-tete vide laissait croire a une
   // panne alors que la premiere lecture etait simplement en cours.
   const attente = quota.length ? "" : `<span class="q vide">quota…</span>`;
+  // Un chiffre qui a vieilli le dit. Le tableau releve toutes les cinq minutes ; au-dela de
+  // dix, le compte ne repond plus, et un pourcentage sans date se lit comme s'il etait neuf.
+  const age = quotaReleve ? Math.floor((Date.now() / 1000 - quotaReleve) / 60) : 0;
+  const vieux = quota.length && age > 10
+    ? `<span class="q vide" title="le compte ne répond plus depuis : dernier chiffre connu">`
+      + `relevé il y a ${age < 60 ? `${age} min` : `${Math.floor(age / 60)} h`}</span>` : "";
   document.getElementById("compteurs").innerHTML =
-    pastilles + attente;
+    pastilles + vieux + attente;
 }
 
 // Le decompte avance seul, une fois par minute : c'est la granularite affichee, donc rien de
@@ -7247,8 +7298,15 @@ function recevoir(e, etat = false) {
       return;
     }
     if (e.genre === "attente_quota") {
-      pauseQuota = !!e.actif;
+      // L'heure passee sans reprise, plus rien ne retient un message : il part tout de suite.
+      pauseQuota = !!e.actif && !e.manquee;
       majEnvoyer();
+    }
+    if (e.genre === "reprise_choix") {
+      repriseAuto = { active: e.active !== false, ici: e.ici !== false,
+                      generale: e.generale !== false };
+      majReprise();
+      return;
     }
     if (e.genre === "maj") {
       majVoulue = !!e.voulue;
@@ -7343,7 +7401,9 @@ function recevoir(e, etat = false) {
       else if (e.actif) { paroleDetectee = false; majMicro(); }
       return;
     }
-    if (e.genre === "quota") { quota = e.fenetres || []; majCompteurs(); return; }
+    if (e.genre === "quota") {
+      quota = e.fenetres || []; quotaReleve = e.releve || null; majCompteurs(); return;
+    }
     if (e.genre === "etat") {
       // On garde la VALEUR, et on laisse peindre celui dont c'est le travail. L'infobulle
       // suit au passage, sinon le motif de la DERNIERE coupure resterait affiche sur une
@@ -7936,6 +7996,61 @@ if (btnProps) {
     if (b && !b.hidden && !b.contains(ev.target) && !btnProps.contains(ev.target)) b.hidden = true;
   });
   chargerProps();
+}
+
+// --- repartir tout seul au retour du quota ------------------------------------------------
+// Deux interrupteurs, un seul « non » suffit : celui d'ici, et le general dans les reglages du
+// tableau de bord. La page n'en tient aucun : elle montre ce que l'agent dit en vigueur.
+let repriseAuto = { active: true, ici: true, generale: true };
+const btnReprise = document.getElementById("reprise");
+
+function majReprise() {
+  if (!btnReprise) return;
+  const on = repriseAuto.active;
+  btnReprise.classList.toggle("coupee", !on);
+  btnReprise.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">'
+    + '<path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13.2 2v2.9h-2.9"/>'
+    + (on ? "" : '<path d="M2.4 13.6 13.6 2.4"/>') + "</svg>";
+  btnReprise.title = on
+    ? "quota plein : la tâche coupée repart toute seule à la remise à zéro"
+    : "reprise automatique coupée : rien ne repart tout seul au retour du quota";
+  btnReprise.setAttribute("aria-label", btnReprise.title);
+  const b = document.getElementById("choix-reprise");
+  if (b && !b.hidden) dessinerReprise();
+}
+
+function dessinerReprise() {
+  const b = document.getElementById("choix-reprise");
+  const { ici, generale } = repriseAuto;
+  b.innerHTML = '<button type="button" class="inter" role="switch" data-reprise="1" '
+    + 'aria-checked="' + ici + '"><span class="lib">Reprendre tout seul au retour du quota'
+    + '</span><span class="rail"></span></button>'
+    + "<div>" + (ici
+      ? "Quota plein : la tâche coupée, puis la file, repartent d'elles-mêmes à la remise à zéro."
+      : "Quota plein : rien ne repart tout seul dans cette conversation. Ton prochain message "
+        + "relance la tâche coupée.") + "</div>"
+    + (generale ? "" : '<div class="gen">Coupé pour toutes les conversations dans les réglages '
+      + "Dev : rien ne repartira tant que ça le reste.</div>");
+  b.querySelectorAll("[data-reprise]").forEach(el => {
+    el.onclick = ev => {
+      ev.stopPropagation();
+      envoyerCmd({ cmd: "reprise_auto", actif: !repriseAuto.ici });
+    };
+  });
+}
+
+if (btnReprise) {
+  btnReprise.onclick = ev => {
+    ev.stopPropagation();
+    const b = document.getElementById("choix-reprise");
+    b.hidden = !b.hidden;
+    if (!b.hidden) { dessinerReprise(); placerPanneau(b); }
+  };
+  addEventListener("click", ev => {
+    const b = document.getElementById("choix-reprise");
+    if (b && !b.hidden && !b.contains(ev.target) && !btnReprise.contains(ev.target)) b.hidden = true;
+  });
+  majReprise();
 }
 
 // --- les conversations en parallèle -----------------------------------------------------

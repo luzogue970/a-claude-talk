@@ -116,6 +116,8 @@ SUITES = [
      "ce qu'une réponse propose ne tombe pas dans le flux : repéré, listé, tranché", False),
     ("jointes", "test_jointes.py", "py",
      "les photos envoyées se voient après coup, et la route qui les sert ne sort pas du dossier", False),
+    ("relance", "test_relance.py", "py",
+     "reprise automatique au retour du quota : deux interrupteurs, un seul « non » suffit", False),
     ("pause-quota", "test_pause_quota.py", "py",
      "quota plein : les tâches ajoutées passent après celle qui a été interrompue", False),
     ("file-attente", "test_file_attente.py", "py",
@@ -154,8 +156,13 @@ def environnement(bac: str) -> dict:
     Et toujours une conversation NEUVE : le 23 décembre 2026, quatre consignes d'essai ont été
     envoyées au vrai Claude dans la conversation ouverte, et s'y sont affichées sous « toi ».
     `VOIX_REPRENDRE`, héritée, passe devant `VOIX_NOUVELLE` : il faut l'ôter ET poser l'autre."""
-    env = {**os.environ, "VOIX_ATTENTE": bac, "VOIX_NOUVELLE": "1"}
-    for heritee in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE", "VOIX_REPRENDRE"):
+    env = {**os.environ, "VOIX_ATTENTE": bac, "VOIX_NOUVELLE": "1",
+           # Mes vrais reglages ne decident pas du resultat d'un test : la reprise
+           # automatique coupee sur la machine ferait rougir une suite qui n'a rien.
+           "VOIX_REPRISE": os.path.join(bac, "reprise"),
+           "VOIX_REGLAGES": os.path.join(bac, "reglages.json")}
+    for heritee in ("VOIX_UI_PORT", "VOIX_UI_PORTFILE", "VOIX_REPRENDRE",
+                    "VOIX_REPRISE_AUTO"):
         env.pop(heritee, None)
     return env
 

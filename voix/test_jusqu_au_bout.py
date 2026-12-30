@@ -23,12 +23,18 @@ Trois garanties, et ce fichier les tient :
 """
 
 import asyncio
+import os
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+# La reprise automatique coupee dans mes vrais reglages ne doit pas faire rougir cette suite.
+# Sauf si on l'a deja detournee vers un bac, comme test_pause_quota qui importe celle-ci.
+if "VOIX_REPRISE" not in os.environ:
+    os.environ["VOIX_REPRISE_AUTO"] = "1"
 
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock  # noqa: E402
 

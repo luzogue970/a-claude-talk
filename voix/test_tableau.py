@@ -1172,6 +1172,9 @@ def tout_genre_affiche_a_un_filtre():
         # « maj » allume la pastille de version et son bouton : la phrase qui l'annonce
         # dans le flux est un « ordre », publie a cote.
         "maj",
+        # « reprise_choix » regle un bouton. Le couper est un geste qu'on vient de faire, et
+        # le quota atteint reprise coupee a deja sa ligne (« reprise auto »).
+        "reprise_choix",
     }
     attendus = publies - hors_flux
     manquants = sorted(attendus - declares)
@@ -1188,7 +1191,9 @@ def tout_genre_affiche_a_un_filtre():
                 # redire ce qui attend — sinon on le retape, et il part deux fois.
                 "file",
                 # Une mise a jour demandee attend la fin du tour : meme raison.
-                "maj"}
+                "maj",
+                # Evince, le bouton reviendrait a « permise » sur une conversation coupee.
+                "reprise_choix"}
     from tableau import ETATS
     oublies = sorted(durables - set(ETATS))
     dire(not oublies,
@@ -1521,6 +1526,9 @@ async def un_tableau_d_essai_ne_vole_pas_le_fichier_de_port():
                  "et la commande unique ne transmet ni l'un ni l'autre aux suites")
             dire(env["VOIX_ATTENTE"] == bac,
                  "les files d'essai vont dans un bac, pas dans une vraie conversation")
+            dire(all(env[c].startswith(bac) for c in ("VOIX_REPRISE", "VOIX_REGLAGES"))
+                 and "VOIX_REPRISE_AUTO" not in env,
+                 "et mes vrais réglages ne décident pas du résultat d'un essai")
         finally:
             for c, v in avant.items():
                 os.environ.pop(c, None)

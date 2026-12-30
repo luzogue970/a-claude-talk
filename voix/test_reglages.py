@@ -96,11 +96,16 @@ async def principal():
             else:
                 os.environ[variable] = valeur
 
-    print("\n=== TU — toute variable réglable est une variable que config.py lit vraiment ===")
+    print("\n=== TU — toute variable réglable est une variable que quelqu'un lit vraiment ===")
     source = (Path(__file__).parent / "config.py").read_text(encoding="utf-8")
     for cle, variable in reglages.VARIABLES.items():
+        if cle in reglages.VIVANTS:
+            continue
         dire(f'"{variable}"' in source,
              f"{cle} → {variable} est lu par config.py (sinon le bouton ne fait rien)")
+    import relance
+    dire(reglages.VIVANTS == {relance.CLE},
+         "la reprise automatique se relit en direct, par relance.py")
 
     print("\n=== TI — config.py applique le fichier au démarrage d'une session ===")
     # Le vrai chemin, celui qu'emprunte une conversation neuve : on pose un fichier, on

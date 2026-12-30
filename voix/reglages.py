@@ -39,7 +39,13 @@ VARIABLES = {
     "permission": "VOIX_PERMISSION",
     "retenir_occupe": "VOIX_RETENIR_OCCUPE",
     "tour_manuel": "VOIX_TOUR_MANUEL",
+    "reprise_auto": "VOIX_REPRISE_AUTO",
 }
+
+# Relus au moment de s'en servir (voir `relance.py`), donc jamais poses dans l'environnement :
+# un agent relance herite de celui de l'ancien, et la valeur d'hier y passerait pour un choix
+# fait a la main — elle gagnerait sur l'interrupteur du tableau, sans que rien ne le dise.
+VIVANTS = frozenset({"reprise_auto"})
 
 
 def _texte(valeur) -> str:
@@ -85,7 +91,7 @@ def appliquer(donnees: dict | None = None) -> dict:
     proposes = {}
     for cle, variable in VARIABLES.items():
         valeur = donnees.get(cle)
-        if valeur is None:
+        if valeur is None or cle in VIVANTS:
             continue
         texte = _texte(valeur)
         if not texte:
