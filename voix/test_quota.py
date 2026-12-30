@@ -8,8 +8,10 @@ vérifient aussi le reste, qui est du français lu à voix haute : « 1 h 09 » 
 « un h zéro neuf », et ça, seul un test l'attrape.
 """
 import asyncio
+import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -221,6 +223,13 @@ CHARGE = {
 }
 
 
+def le_temps_passe(q):
+    """Une demi-heure s'ecoule. `force` ne passe plus outre un 429 ni la minute entre deux
+    appels : les tests qui enchainent plusieurs appels doivent donc faire passer le temps."""
+    q._appele_a = None
+    q._recul = q._pas_avant = 0.0
+
+
 def une_lecture_qui_marche():
     print("\n=== rafraichir : le cas nominal ===")
     t = FauxTableau()
@@ -269,6 +278,7 @@ def un_echec_ne_vide_pas_ce_qu_on_savait():
     avec(q, [FausseReponse(200, CHARGE), FausseReponse(500, {})])
     asyncio.run(q.rafraichir(force=True))
     connu = list(q.fenetres)
+    le_temps_passe(q)
     dire(asyncio.run(q.rafraichir(force=True)) is False, "la seconde lecture echoue")
     dire(q.fenetres == connu,
          "et la derniere lecture connue est GARDEE : l'en-tete ne se vide pas")
@@ -282,6 +292,7 @@ def le_repli_protege_l_endpoint_qui_nous_sert():
     depart = mq.time.monotonic()
     asyncio.run(q.rafraichir(force=True))
     premier = q._pas_avant - depart
+    le_temps_passe(q)
     asyncio.run(q.rafraichir(force=True))
     second = q._pas_avant - depart
     dire(q._echecs == 2, "les echecs se comptent")
@@ -291,6 +302,7 @@ def le_repli_protege_l_endpoint_qui_nous_sert():
     dire(t.genres().count("log") == 1,
          "le tableau est prevenu UNE fois, pas a chaque reessai")
     q._echecs = 50
+    le_temps_passe(q)
     asyncio.run(q.rafraichir(force=True))
     dire(q._pas_avant - mq.time.monotonic() <= REPLI_MAX + 1,
          f"et le repli est plafonne a {REPLI_MAX:.0f}s : on finit toujours par reessayer")
@@ -315,6 +327,17 @@ def le_garde_fou_vaut_aussi_pour_les_appelants_presses():
     dire(s.appels == 1, f"un appel non force juste apres NE part pas (ecart min {ECART_MINIMUM:.0f}s)")
     dire(q._pas_avant > mq.time.monotonic(), "le report est bien pose")
 
+    # `mesurer` force une lecture a chaque fin de tour : dix tours courts en faisaient dix.
+    asyncio.run(q.rafraichir(force=True))
+    dire(s.appels == 1, "dix tours courts de suite ne font pas dix appels au compte")
+
+    q = Quota()
+    s = avec(q, [FausseReponse(429, {}), FausseReponse(200, CHARGE)])
+    asyncio.run(q.rafraichir(force=True))
+    q._appele_a = mq.time.monotonic() - 90       # une minute et demie plus tard
+    asyncio.run(q.rafraichir(force=True))
+    dire(s.appels == 1, "apres un 429, meme un appelant presse attend : insister le prolonge")
+
 
 def main():
     le_temps_restant_s_ecrit_court()
@@ -332,6 +355,12 @@ def main():
     le_garde_fou_vaut_aussi_pour_les_appelants_presses()
     on_lit_ce_que_le_tableau_a_deja_paye()
     sans_tableau_allume_l_agent_se_debrouille()
+    quand_le_tableau_se_tait_on_se_tait_avec_lui()
+    un_tour_plus_court_que_le_releve_ne_dit_pas_zero()
+
+    print("\nTOUT VERT" if ok else "\nDES ECHECS")
+    sys.exit(0 if ok else 1)
+
 
 def on_lit_ce_que_le_tableau_a_deja_paye():
     """Le point d'usage du compte tolere une poignee d'appels par quart d'heure.
@@ -388,10 +417,97 @@ def sans_tableau_allume_l_agent_se_debrouille():
     mq.PARTAGE = Path("/nulle/part/socle-usage.json")
     dire(q._lire_partage() is None,
              "sans releve partage sur le disque, on repart sur l'appel direct")
+    s = avec(q, [FausseReponse(200, CHARGE)])
+    dire(asyncio.run(q.rafraichir()) and s.appels == 1,
+         "tableau eteint : la conversation releve elle-meme, une fois")
 
 
-    print("\nTOUT VERT" if ok else "\nDES ECHECS")
-    sys.exit(0 if ok else 1)
+def _poser(dossier, **champs):
+    """Le fichier du tableau, comme `server/src/usage.js` l'ecrit."""
+    mq.PARTAGE = Path(dossier) / "socle-usage.json"
+    mq.PARTAGE.write_text(json.dumps(champs))
+
+
+def quand_le_tableau_se_tait_on_se_tait_avec_lui():
+    print("\n=== un 429 chez le tableau ne se transforme pas en neuf appels de plus ===")
+    # Mesure du 30 decembre 2026 : pendant le quart d'heure de silence demande par le compte,
+    # le fichier vieillit ; a sept minutes, chaque conversation ouverte appelait a son tour.
+    with tempfile.TemporaryDirectory() as bac:
+        ms = datetime.now(timezone.utc).timestamp() * 1000
+        limites = [{"genre": "session", "pourcent": 41, "remiseAZero": dans(90)},
+                   {"genre": "weekly_all", "pourcent": 63, "remiseAZero": dans(3000)}]
+        t = FauxTableau()
+        q = Quota(tableau=t)
+        s = avec(q, [FausseReponse(200, CHARGE)] * 5)
+
+        _poser(bac, limites=limites, horodatage=ms - 12 * 60_000, tentative=ms - 9 * 60_000,
+               recul=ms + 6 * 60_000, echecs=1, raison="trop d'appels")
+        asyncio.run(q.rafraichir(force=True))
+        dire(s.appels == 0, "le tableau attend la fin d'un 429 : la conversation n'appelle pas")
+        dire([f["pct"] for f in q.fenetres] == [41.0, 63.0],
+             "elle garde le dernier chiffre connu plutot qu'un en-tete vide")
+        publie = [k for g, k in t.publies if g == "quota"]
+        dire(len(publie) == 1 and abs(publie[0]["releve"] - (ms / 1000 - 720)) < 1,
+             "et sa date part avec lui : la page peut dire « il y a 12 min »")
+
+        for _ in range(4):
+            asyncio.run(q.rafraichir())
+        dire(t.genres().count("quota") == 1,
+             "relire le fichier chaque minute ne republie pas un chiffre qui n'a pas bouge")
+
+        _poser(bac, limites=limites, horodatage=ms - 40 * 60_000, tentative=ms - 60_000,
+               raison="jeton expire", echecs=8)
+        asyncio.run(q.rafraichir(force=True))
+        dire(s.appels == 0, "le tableau reessaie chaque minute : inutile d'appeler par-dessus")
+
+        _poser(bac, limites=[dict(limites[0], pourcent=98, remiseAZero=dans(-1)), limites[1]],
+               horodatage=ms - 60_000, tentative=ms - 60_000)
+        asyncio.run(q.rafraichir())
+        dire([f["cle"] for f in q.fenetres] == ["semaine"],
+             "la fenetre vient de rouvrir : son 98 % disparait, la semaine reste")
+
+        _poser(bac, limites=[limites[0]], horodatage=ms - 60 * 60_000, tentative=ms - 60 * 60_000)
+        asyncio.run(q.rafraichir())
+        dire(s.appels == 1, "un tableau muet depuis une heure est eteint : on releve soi-meme")
+
+        for absurde in (None, [], {"tentative": "hier"}, {"tentative": True},
+                        {"tentative": ms + 9e6}, {"recul": ms + 9e9}):
+            dire(mq.tableau_aux_commandes(absurde, ms) is False,
+                 f"un fichier abime ne fait pas taire l'agent pour de bon : {absurde!r}"[:90])
+        _poser(bac, limites=limites, horodatage=ms)
+        mq.PARTAGE.write_text('{"limites": [')
+        q._appele_a = q._pas_avant = 0.0
+        asyncio.run(q.rafraichir())
+        dire(q.fenetres != [], "un fichier coupe au milieu ne vide pas l'en-tete")
+    mq.PARTAGE = Path("/nulle/part/socle-usage.json")
+
+
+def un_tour_plus_court_que_le_releve_ne_dit_pas_zero():
+    print("\n=== mesurer : se comparer au MEME releve n'est pas une mesure ===")
+    # Le tableau releve toutes les cinq minutes. Un tour de deux minutes lisait deux fois le
+    # meme fichier, et affichait « session ±0 pt » — un zero qui avait l'air d'une mesure.
+    with tempfile.TemporaryDirectory() as bac:
+        ms = datetime.now(timezone.utc).timestamp() * 1000
+        def poser(pourcent, horodatage):
+            _poser(bac, horodatage=horodatage, tentative=horodatage,
+                   limites=[{"genre": "session", "pourcent": pourcent, "remiseAZero": dans(90)}])
+
+        q = Quota()
+        poser(20, ms - 100_000)
+        asyncio.run(q.rafraichir())
+        depart = q.instantane()
+        q._lu_a = None                               # force la relecture en fin de tour
+        dire(asyncio.run(q.mesurer(depart)) == [], "meme releve : aucun ecart annonce")
+        poser(23, ms - 1000)
+        q._lu_a = None
+        ecarts = asyncio.run(q.mesurer(depart))
+        dire([e["delta"] for e in ecarts] == [3.0], "un releve tombe pendant le tour : +3, mesure")
+        depart = q.instantane()
+        poser(23, ms)
+        q._lu_a = None
+        dire([e["delta"] for e in asyncio.run(q.mesurer(depart))] == [0.0],
+             "un nouveau releve identique : ce zero-la est vrai, et il se dit")
+    mq.PARTAGE = Path("/nulle/part/socle-usage.json")
 
 
 main()

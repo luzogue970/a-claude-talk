@@ -37,6 +37,7 @@ CREDENTIALS = Path.home() / ".claude" / ".credentials.json"
 # tableau allume, un agent doit pouvoir se debrouiller.
 PARTAGE = Path.home() / ".cache" / "socle-usage.json"
 PARTAGE_FRAIS = 420.0   # sept minutes : le tableau releve toutes les cinq
+PARTAGE_RYTHME = 60.0   # le fichier se relit pour rien : aucune raison d'attendre cinq minutes
 
 # Le tableau nomme les fenetres comme l'API les nomme aujourd'hui ; l'agent les nomme
 # comme l'API les nommait hier. La correspondance vit ici, en un seul endroit.
@@ -45,6 +46,14 @@ GENRES = {
     "weekly_all": ("semaine", "fenêtre glissante de 7 jours"),
     "weekly_scoped": ("semaine", "fenêtre de 7 jours, un modèle seulement"),
 }
+
+
+def _passee(iso, maintenant: float | None = None) -> bool:
+    """L'heure de remise a zero est-elle derriere nous ? Une date illisible ne dit rien."""
+    try:
+        return datetime.fromisoformat(iso or "").timestamp() <= (maintenant or time.time())
+    except (TypeError, ValueError):
+        return False
 
 
 def fenetres_du_partage(brut: dict, maintenant_ms: float, frais_s: float = PARTAGE_FRAIS):
@@ -73,12 +82,8 @@ def fenetres_du_partage(brut: dict, maintenant_ms: float, frais_s: float = PARTA
         reset_iso = limite.get("remiseAZero") or ""
         # La fenetre s'est-elle deja remise a zero depuis ce releve ? Alors son chiffre
         # est faux, et se taire vaut mieux que mentir.
-        if reset_iso:
-            try:
-                if datetime.fromisoformat(reset_iso).timestamp() * 1000 <= maintenant_ms:
-                    continue
-            except ValueError:
-                pass
+        if _passee(reset_iso, maintenant_ms / 1000):
+            continue
         fenetres.append({
             "cle": libelle,
             "pct": float(limite.get("pourcent") or 0),
@@ -87,6 +92,37 @@ def fenetres_du_partage(brut: dict, maintenant_ms: float, frais_s: float = PARTA
             "taille": taille,
         })
     return fenetres or None
+
+
+def tableau_aux_commandes(brut, maintenant_ms: float) -> bool:
+    """Le tableau de bord s'occupe-t-il du releve en ce moment, meme s'il n'y arrive pas ?
+
+    Le trou mesure le 30 decembre 2026 : quand le compte repond 429, le tableau se tait un
+    quart d'heure et son fichier vieillit. Au bout de sept minutes, CHAQUE conversation le
+    jugeait perime et appelait le compte elle-meme — neuf appels la ou le compte venait de
+    demander le silence, donc un nouveau 429, donc un quart d'heure de plus. Le tableau
+    ecrit maintenant ses tentatives, reussies ou non : s'il a essaye recemment, ou s'il a
+    dit jusqu'a quand il se taisait, on se tait avec lui.
+    """
+    if not isinstance(brut, dict):
+        return False
+
+    def date(cle):
+        v = brut.get(cle)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    age = maintenant_ms - date("tentative")
+    # Bornes des deux cotes : une horloge qui recule laisserait des dates dans le futur, et
+    # l'agent se tairait en attendant un tableau qui n'existe plus.
+    return 0 <= age <= PARTAGE_FRAIS * 1000 or 0 < date("recul") - maintenant_ms <= 3_600_000
+
+
+class Instantane(dict):
+    """Des pourcentages, et le releve dont ils viennent : sans lui, comparer deux fois le
+    meme releve donnait un « ±0 pt » qui avait l'air d'une mesure."""
+
+    releve: float | None = None
+
 
 # Only the windows worth a glance. seven_day_opus is null on a Team seat — the weekly
 # bucket covers every model there — so it is shown only when the account reports it.
@@ -142,6 +178,14 @@ class Quota:
         self._pas_avant = 0.0
         self._echecs = 0
         self._plainte = False
+        # Jusqu'a quand le compte nous a demande de nous taire. A part de `_pas_avant`, parce
+        # que `force` a le droit de passer outre un simple delai, jamais outre un 429.
+        self._recul = 0.0
+        self._appele_a: float | None = None
+        # La date du releve affiche, en temps d'horloge : c'est elle qui dit l'age du chiffre.
+        # `_lu_a` ne dit que quand NOUS l'avons lu, et le fichier peut avoir cinq minutes.
+        self.releve_a: float | None = None
+        self._publie = None
         # Quand la derniere lecture reussie a eu lieu. Mesurer le cout d'un tour avec une
         # lecture vieille de cinq minutes donnerait un chiffre qui ne veut rien dire.
         self._lu_a: float | None = None
@@ -149,30 +193,55 @@ class Quota:
     def _reporter(self, secondes: float):
         self._pas_avant = time.monotonic() + secondes
 
+    def _garder(self, fenetres: list[dict], releve_a: float):
+        """Retenir un releve et le montrer — une seule fois s'il n'a pas change : on relit le
+        fichier chaque minute, et republier le meme chiffre reveillerait la page pour rien."""
+        self.fenetres = fenetres
+        self.releve_a = releve_a
+        for f in fenetres:
+            self._alerter(f["cle"], f["pct"])
+        vu = (releve_a, [(f["cle"], f["pct"], f["reset_iso"]) for f in fenetres])
+        if self.tableau and vu != self._publie:
+            self._publie = vu
+            self.tableau.publier("quota", fenetres=fenetres, releve=releve_a)
+
     async def rafraichir(self, force: bool = False) -> bool:
         """Self-throttling: callers may ask as often as they like. On failure the last known
         reading is kept rather than cleared — a slightly stale percentage beats a blank."""
-        if not force and time.monotonic() < self._pas_avant:
-            return bool(self.fenetres)
         # Ce que le tableau a deja paye, d'abord. Voir PARTAGE : a cinq interrogateurs
-        # pour un point d'usage qui en tolere un, personne n'obtenait plus rien.
-        partage = self._lire_partage()
+        # pour un point d'usage qui en tolere un, personne n'obtenait plus rien. Le lire ne
+        # coute rien, donc aucun delai ne s'y applique.
+        brut, maintenant = self._lire_partage(), time.time() * 1000
+        partage = fenetres_du_partage(brut, maintenant)
+        aux_commandes = tableau_aux_commandes(brut, maintenant)
+        if partage is None and aux_commandes:
+            # Trop vieux pour etre dit frais, mais c'est le dernier chiffre connu et quelqu'un
+            # s'en occupe : on le montre avec son age plutot que d'appeler par-dessus.
+            partage = fenetres_du_partage(brut, maintenant, float("inf"))
         if partage is not None:
             self._echecs = 0
             self._lu_a = time.monotonic()
-            self._reporter(ECART_MINIMUM)
-            self.fenetres = partage
-            for f in partage:
-                self._alerter(f["cle"], f["pct"])
-            if self.tableau:
-                self.tableau.publier("quota", fenetres=partage)
+            self._garder(partage, brut["horodatage"] / 1000)
             return True
+        if aux_commandes:
+            # Plus rien de vrai dans le fichier : ce qu'on affichait n'est pas plus vrai.
+            self._garder([f for f in self.fenetres if not _passee(f["reset_iso"])],
+                         self.releve_a)
+            return bool(self.fenetres)
+        horloge = time.monotonic()
+        if horloge < self._recul or (not force and horloge < self._pas_avant):
+            return bool(self.fenetres)
+        # Meme presse, un appelant n'obtient pas deux appels dans la meme minute : chaque fin
+        # de tour en demande un, et une rafale de tours courts suffisait a decrocher un 429.
+        if self._appele_a is not None and horloge - self._appele_a < ECART_MINIMUM:
+            return bool(self.fenetres)
         jeton = _jeton()
         if not jeton:
             self._reporter(ECART_MINIMUM)
             return False
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
+        self._appele_a = horloge
         try:
             async with self._session.get(URL, timeout=aiohttp.ClientTimeout(total=20), headers={
                 "Authorization": f"Bearer {jeton}",
@@ -183,6 +252,7 @@ class Quota:
                 if r.status == 429:
                     self._echecs += 1
                     self._reporter(min(ECART_MINIMUM * 2 ** self._echecs, REPLI_MAX))
+                    self._recul = self._pas_avant
                     self._signaler("quota limité par l'API, nouvelle tentative plus tard")
                     return False
                 if r.status != 200:
@@ -199,7 +269,10 @@ class Quota:
         self._echecs = 0
         self._plainte = False
         self._lu_a = time.monotonic()
-        self._reporter(ECART_MINIMUM)
+        # Le rythme de fond bat chaque minute pour relire le fichier ; l'appel, lui, garde
+        # le sien. Un cheveu de moins que l'intervalle, sinon un battement sur deux tomberait
+        # juste trop tot — c'est ce qui etalait le releve du tableau sur dix minutes.
+        self._reporter(max(ECART_MINIMUM, self.intervalle - PARTAGE_RYTHME / 2))
 
         # Mesure par test : une charge qui n'est PAS un objet (liste, chaine) levait une
         # AttributeError et faisait tomber l'agent. L'endpoint est interne et non documente :
@@ -223,20 +296,14 @@ class Quota:
                 "reset_iso": bloc.get("resets_at") or "",
                 "taille": taille,
             })
-            self._alerter(libelle, pct)
-        self.fenetres = fenetres
-        if self.tableau and fenetres:
-            self.tableau.publier("quota", fenetres=fenetres)
+        if fenetres:
+            self._garder(fenetres, time.time())
         return bool(fenetres)
 
     def _lire_partage(self):
-        """Le releve du tableau, s'il est frais. Jamais une exception : c'est un repli."""
+        """Ce que le tableau a ecrit, tel quel. Jamais une exception : il peut ne pas exister."""
         try:
-            brut = json.loads(PARTAGE.read_text())
-        except Exception:
-            return None
-        try:
-            return fenetres_du_partage(brut, time.time() * 1000)
+            return json.loads(PARTAGE.read_text())
         except Exception:
             return None
 
@@ -270,9 +337,11 @@ class Quota:
     #   c'est deliberé.
     AGE_MAX = 20.0   # au-dela, on relit avant de conclure
 
-    def instantane(self) -> dict[str, float]:
-        """Les pourcentages actuels, par libelle de fenetre."""
-        return {f["cle"]: f["pct"] for f in self.fenetres}
+    def instantane(self) -> Instantane:
+        """Les pourcentages actuels, par libelle de fenetre — et le releve qui les porte."""
+        photo = Instantane((f["cle"], f["pct"]) for f in self.fenetres)
+        photo.releve = self.releve_a
+        return photo
 
     async def mesurer(self, depart: dict[str, float]) -> list[dict]:
         """De combien les fenetres ont bouge depuis `depart`.
@@ -280,6 +349,11 @@ class Quota:
         Relit si la derniere lecture est trop vieille — mais en passant par rafraichir(), qui
         garde son propre garde-fou anti-429 : mieux vaut un ecart non mesure qu'un endpoint
         qui nous ferme la porte et une en-tete vide pour le reste de la session.
+
+        Aucun nouveau releve depuis le depart : rien n'a ete mesure, et on ne rend rien. Le
+        tableau releve toutes les cinq minutes, donc un tour plus court se comparait a
+        lui-meme et affichait « session ±0 pt » — un zero fabrique, sur un tour qui avait
+        parfois coute trois points.
         """
         if not depart:
             return []
@@ -287,6 +361,9 @@ class Quota:
         if vieux:
             await self.rafraichir(force=True)
         arrivee = self.instantane()
+        releve = getattr(depart, "releve", None)
+        if releve is not None and releve == arrivee.releve:
+            return []
         ecarts = []
         for cle, avant in depart.items():
             apres = arrivee.get(cle)
@@ -390,7 +467,7 @@ class Quota:
             if await self.rafraichir(force=True):
                 break
         while True:
-            await asyncio.sleep(self.intervalle)
+            await asyncio.sleep(min(PARTAGE_RYTHME, self.intervalle))
             await self.rafraichir()
 
     async def fermer(self):
